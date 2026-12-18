@@ -2,6 +2,13 @@
 import json
 from pathlib import Path
 
+REMAKE_SECONDS = 300  # games under 5 minutes are remakes and stay out of every average
+
+
+def is_remake(match):
+    info = match["info"]
+    return info["gameDuration"] < REMAKE_SECONDS or any(p.get("gameEndedInEarlySurrender") for p in info["participants"])
+
 
 def game_row(match, puuid):
     """One player's line for one match, or None when the player is not in it."""
@@ -10,7 +17,9 @@ def game_row(match, puuid):
     if me is None:
         return None
     minutes = max(info["gameDuration"], 1) / 60  # Match-V5 gameDuration is seconds
-    team_dmg = sum(p["totalDamageDealtToChampions"] for p in info["participants"] if p["teamId"] == me["teamId"])
+    team = [p for p in info["participants"] if p["teamId"] == me["teamId"]]
+    team_dmg = sum(p["totalDamageDealtToChampions"] for p in team)
+    team_kills = sum(p["kills"] for p in team)
     k, d, a = me["kills"], me["deaths"], me["assists"]
     return {
         "match_id": match["metadata"]["matchId"],
@@ -23,12 +32,15 @@ def game_row(match, puuid):
         "cs_min": (me["totalMinionsKilled"] + me["neutralMinionsKilled"]) / minutes,
         "gold_min": me["goldEarned"] / minutes,
         "vision": me["visionScore"],
+        "vision_min": me["visionScore"] / minutes,
         "dmg_share": me["totalDamageDealtToChampions"] / team_dmg if team_dmg else 0.0,
+        "kp": (k + a) / team_kills if team_kills else 0.0,
+        "remake": is_remake(match),
     }
 
 
 def summarize(matches, puuid):
-    rows = sorted(filter(None, (game_row(m, puuid) for m in matches)), key=lambda r: r["created"], reverse=True)
+    rows = sorted((r for r in (game_row(m, puuid) for m in matches) if r and not r["remake"]), key=lambda r: r["created"], reverse=True)
     champs = {}
     for r in rows:
         champs.setdefault(r["champion"], []).append(r)

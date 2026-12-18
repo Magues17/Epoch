@@ -3,7 +3,7 @@ name = "epoch"
 version = "0.1.0"
 description = "Pull your own League of Legends match history from the Riot API after games and compare it to high-rank averages."
 requires-python = ">=3.10"
-dependencies = []
+dependencies = ["streamlit>=1.30"]
 
 [project.scripts]
 epoch = "epoch.__main__:main"

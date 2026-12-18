@@ -90,8 +90,9 @@ class RiotClient:
         q = urllib.parse.quote
         return self.get(f"/riot/account/v1/accounts/by-riot-id/{q(game_name)}/{q(tag_line)}")
 
-    def match_ids(self, puuid, count=20, start=0):
-        return self.get(f"/lol/match/v5/matches/by-puuid/{puuid}/ids", start=start, count=count)
+    def match_ids(self, puuid, count=20, start=0, queue=None):
+        extra = {"queue": queue} if queue else {}
+        return self.get(f"/lol/match/v5/matches/by-puuid/{puuid}/ids", start=start, count=count, **extra)
 
     def match(self, match_id):
         return self.get(f"/lol/match/v5/matches/{match_id}")
