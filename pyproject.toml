@@ -5,6 +5,9 @@ description = "Pull your own League of Legends match history from the Riot API a
 requires-python = ">=3.10"
 dependencies = ["streamlit>=1.30"]
 
+[project.optional-dependencies]
+desktop = ["PySide6>=6.6"]
+
 [project.scripts]
 epoch = "epoch.__main__:main"
 

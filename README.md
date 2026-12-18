@@ -20,7 +20,9 @@ python -m unittest discover -s tests
 
 Under the stats the page draws average CS at each minute (0 to 30), you vs high rank on the same champion and role, from Match-V5 timelines saved under `data/timelines/` (gitignored; fetched once per match).
 
-Desktop icon (Windows): `powershell -ExecutionPolicy Bypass -File scripts\make_shortcut.ps1` puts an "Epoch" shortcut on the desktop. Double-clicking it starts the page in the background on http://127.0.0.1:8501 with no console window (log in `data/app.log`) and opens the browser; if the page is already running it just opens the browser. Icon: `assets/epoch.ico` (redraw with `python scripts/make_icon.py`).
+Desktop app (Windows, PySide6, started the way ARC is): one time, `python -m venv .venv` and `.venv\Scripts\python -m pip install PySide6`, then `powershell -ExecutionPolicy Bypass -File scripts\make_shortcut.ps1` puts an "Epoch" shortcut on the desktop that runs `.venv\Scripts\pythonw.exe -m epoch.desktop`: a window with the same Riot ID box, Player and Champion picks, stat table, Biggest gaps and CS chart as the page, no console. From a terminal: `.venv\Scripts\python -m epoch.desktop`.
+
+The web page still works: `python -m epoch app`, or `make_shortcut.ps1 -Web` for the old shortcut that starts it in the background on http://127.0.0.1:8501 with no console window (log in `data/app.log`) and opens the browser. Icon: `assets/epoch.ico` (redraw with `python scripts/make_icon.py`).
 
 The Riot key is read at runtime from `C:\Users\mikel\.jobatory-secrets\riot-key.txt` (one line; override the path with `EPOCH_RIOT_KEY_FILE`). It is sent only in the `X-Riot-Token` header and is never printed, logged or committed.
 
