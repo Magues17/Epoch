@@ -1,6 +1,9 @@
 # Epoch
 
-Epoch is the product name for Michael's Riot personal API key application: a private tool that pulls his own League match history after games (Riot ID KONNOR#1983, region NA) and compares his stats (CS, gold, XP, vision at set minutes) to high-rank averages. It never runs during a match.
+Epoch is a personal, private-use Python tool, and the product named on a Riot personal API key application. After the owner's games it pulls his own League of Legends match history (Riot ID KONNOR#1983, region NA) from the Riot API and compares his stats (CS, gold, XP and vision at set minutes) to high-rank averages.
+
+- **Post-game only.** It never runs during a match, reads nothing from the game client, and does not play the game.
+- **Personal.** One player's own matches. It is not offered or shared as a service, has no users other than its owner, and does not redistribute Riot data.
 
 ## Status
 
