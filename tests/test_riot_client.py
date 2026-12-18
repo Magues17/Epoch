@@ -48,7 +48,7 @@ class RiotClientTest(unittest.TestCase):
     def test_429_waits_retry_after_then_succeeds(self):
         waits = []
         fake = FakeOpen(http_error(429, {"Retry-After": "3"}), ok({"metadata": {}}))
-        c = RiotClient(key="SECRET", urlopen=fake, sleep=waits.append)
+        c = RiotClient(key="SECRET", urlopen=fake, sleep=waits.append, min_interval=0)
         self.assertEqual(c.match("NA1_1"), {"metadata": {}})
         self.assertEqual(waits, [3.0])
 
@@ -58,6 +58,21 @@ class RiotClientTest(unittest.TestCase):
             c.timeline("NA1_1")
         self.assertIn("rejected", str(cm.exception))
         self.assertNotIn("SECRET", str(cm.exception))
+
+    def test_read_key_takes_last_token_from_pasted_page(self):
+        import tempfile, os
+        from epoch.riot_client import read_key
+        P = "RGAPI" + "-"  # keep the literal key prefix out of the repo
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "k.txt")
+            with open(f, "w") as fh:
+                fh.write(f"{P}old\n\nGeneral Info\nAPI Key{P}new\nRate Limits")
+            self.assertEqual(read_key(f), P + "new")
+            with open(f, "w") as fh:
+                fh.write("not a key at all")
+            with self.assertRaises(RiotError) as cm:
+                read_key(f)
+            self.assertNotIn("not a key", str(cm.exception))
 
 
 if __name__ == "__main__":

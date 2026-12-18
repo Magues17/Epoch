@@ -5,6 +5,7 @@ X-Riot-Token header; it is never put in a URL, an error message or a log.
 """
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -14,6 +15,9 @@ from pathlib import Path
 KEY_FILE = Path(os.environ.get("EPOCH_RIOT_KEY_FILE", r"C:\Users\mikel\.jobatory-secrets\riot-key.txt"))
 REGIONAL = "americas"  # NA account + match routing
 MAX_RETRIES = 5
+# Dev key limits: 20 req/s and 100 per 2 min. 1.2 s between requests keeps under both.
+# ponytail: fixed spacing, a sliding window if pulls of hundreds of matches matter.
+MIN_INTERVAL = 1.2
 
 
 class RiotError(Exception):
@@ -25,8 +29,11 @@ def read_key(path=KEY_FILE):
         key = Path(path).read_text(encoding="utf-8").strip()
     except FileNotFoundError:
         raise RiotError(f"Riot key file not found: {path}") from None
-    if not key:
-        raise RiotError(f"Riot key file is empty: {path}")
+    # The file may hold a pasted developer-portal page: the last Riot key token is the current key.
+    found = re.findall(r"RGAPI[-][0-9A-Za-z-]+", key)
+    key = found[-1] if found else key
+    if not key or any(c.isspace() for c in key):
+        raise RiotError(f"Riot key file has no usable key: {path}")
     return key
 
 
@@ -38,11 +45,14 @@ def split_riot_id(riot_id):
 
 
 class RiotClient:
-    def __init__(self, key=None, region=REGIONAL, urlopen=urllib.request.urlopen, sleep=time.sleep):
+    def __init__(self, key=None, region=REGIONAL, urlopen=urllib.request.urlopen, sleep=time.sleep,
+                 min_interval=MIN_INTERVAL):
         self._key = key or read_key()
         self.base = f"https://{region}.api.riotgames.com"
         self._urlopen = urlopen
         self._sleep = sleep
+        self._min_interval = min_interval
+        self._last = None
 
     def __repr__(self):  # never show the key
         return f"RiotClient(base={self.base!r})"
@@ -52,6 +62,10 @@ class RiotClient:
         # A named User-Agent: the default Python-urllib one gets a Cloudflare 1010 block.
         req = urllib.request.Request(url, headers={"X-Riot-Token": self._key, "User-Agent": "epoch/0.1"})
         for attempt in range(MAX_RETRIES + 1):
+            wait = self._last + self._min_interval - time.monotonic() if self._last is not None else 0
+            if wait > 0:
+                self._sleep(wait)
+            self._last = time.monotonic()
             try:
                 with self._urlopen(req, timeout=20) as resp:
                     return json.loads(resp.read().decode("utf-8"))
