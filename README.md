@@ -18,6 +18,8 @@ python -m epoch pull --riot-id KONNOR#1983 --count 5
 python -m unittest discover -s tests
 ```
 
+Desktop icon (Windows): `powershell -ExecutionPolicy Bypass -File scripts\make_shortcut.ps1` puts an "Epoch" shortcut on the desktop. Double-clicking it starts the page in the background on http://127.0.0.1:8501 with no console window (log in `data/app.log`) and opens the browser; if the page is already running it just opens the browser. Icon: `assets/epoch.ico` (redraw with `python scripts/make_icon.py`).
+
 The Riot key is read at runtime from `C:\Users\mikel\.jobatory-secrets\riot-key.txt` (one line; override the path with `EPOCH_RIOT_KEY_FILE`). It is sent only in the `X-Riot-Token` header and is never printed, logged or committed.
 
 ## Riot API
