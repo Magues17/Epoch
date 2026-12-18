@@ -10,13 +10,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # streamlit run
 from epoch.baseline import collect, load_baseline
 from epoch.compare import average, biggest_gaps, compare, gap_sentence, main_role
 from epoch.players import list_players, load_player
-from epoch.riot_client import RiotError
+from epoch.riot_client import RiotClient, RiotError
 from epoch.summary import load_saved, summarize
+from epoch import timelines
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--data-dir", type=Path, default=Path(__file__).resolve().parent.parent / "data")
 DATA_DIR = ap.parse_known_args()[0].data_dir
 BASE_DIR = DATA_DIR / "baseline"
+TL_DIR = timelines.timelines_dir(DATA_DIR)
 
 
 @st.cache_data
@@ -99,3 +101,18 @@ for l in gaps:
     st.markdown(f"- {gap_sentence(l, champ)}")
 if len(base_rows) < 10:
     st.caption(f"Only {len(base_rows)} high-rank games for {champ} {role}: read these numbers loosely.")
+
+st.subheader("CS minute by minute")
+missing = [r["match_id"] for r in mine_rows + base_rows if not (TL_DIR / f"{r['match_id']}.json").exists()]
+if missing:
+    try:
+        with st.spinner(f"Fetching minute-by-minute data for {len(missing)} games (about {len(missing) * 1.2:.0f} seconds)"):
+            timelines.fetch_timelines(missing, TL_DIR, RiotClient(), log=lambda m: None)
+    except RiotError as e:
+        st.error(str(e))
+mine_curve = timelines.average_curve(timelines.curves_for(mine_rows, TL_DIR))
+high_curve = timelines.average_curve(timelines.curves_for(base_rows, TL_DIR))
+you = f"{account.get('gameName')}#{account.get('tagLine')}"
+st.line_chart({"Minute": list(range(len(mine_curve))), you: mine_curve, "High rank": high_curve},
+              x="Minute", y=[you, "High rank"], color=["#e8731a", "#1f5fbf"], x_label="Minute", y_label="CS (average)")
+st.write(timelines.gap_sentence(mine_curve, high_curve))

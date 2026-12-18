@@ -23,6 +23,7 @@ def game_row(match, puuid):
     k, d, a = me["kills"], me["deaths"], me["assists"]
     return {
         "match_id": match["metadata"]["matchId"],
+        "puuid": puuid,
         "created": info.get("gameCreation", 0),
         "champion": me["championName"],
         "role": me.get("teamPosition") or me.get("individualPosition") or "-",
