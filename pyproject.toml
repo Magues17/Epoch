@@ -1,0 +1,16 @@
+[project]
+name = "epoch"
+version = "0.1.0"
+description = "Pull your own League of Legends match history from the Riot API after games and compare it to high-rank averages."
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+epoch = "epoch.__main__:main"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["epoch"]

@@ -1,0 +1,18 @@
+# secrets: never commit a Riot key
+.env
+.env.*
+*.key
+*key*.txt
+.jobatory-secrets/
+# pulled match data
+data/
+*.json
+# python
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
