@@ -50,10 +50,12 @@ def my_targets(rows):
 
 def baseline(args):
     from .baseline import collect, load_baseline
+    from .players import parse_riot_id, player_slug, players_dir
+    games_dir = players_dir(args.data_dir) / player_slug(*parse_riot_id(args.player)) if args.player else args.data_dir
     try:
-        account, matches = load_saved(args.data_dir)
+        account, matches = load_saved(games_dir)
     except FileNotFoundError:
-        print(f"epoch: nothing saved in {args.data_dir}; run epoch pull first", file=sys.stderr)
+        print(f"epoch: nothing saved in {games_dir}; run epoch pull (or load the player on the page) first", file=sys.stderr)
         return 1
     rows, _ = summarize(matches, account["puuid"])
     targets = my_targets(rows)
@@ -81,6 +83,7 @@ def main(argv=None):
     bl = sub.add_parser("baseline", help="save NA Master+ ranked games on your champions and roles under data/baseline/")
     bl.add_argument("--per-champ", type=int, default=30)
     bl.add_argument("--max-minutes", type=float, default=15)
+    bl.add_argument("--player", help="Name#TAG of a player loaded on the page (data/players/); default: your own pull")
     sub.add_parser("app", help="open the you-vs-high-rank page (Streamlit)")
     args = p.parse_args(argv)
     try:

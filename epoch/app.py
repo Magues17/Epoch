@@ -7,28 +7,56 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # streamlit run puts only epoch/ on the path
 
-from epoch.baseline import load_baseline
+from epoch.baseline import collect, load_baseline
 from epoch.compare import average, biggest_gaps, compare, gap_sentence, main_role
+from epoch.players import list_players, load_player
+from epoch.riot_client import RiotError
 from epoch.summary import load_saved, summarize
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--data-dir", type=Path, default=Path(__file__).resolve().parent.parent / "data")
 DATA_DIR = ap.parse_known_args()[0].data_dir
+BASE_DIR = DATA_DIR / "baseline"
 
 
 @st.cache_data
-def load(data_dir):
-    account, matches = load_saved(data_dir)
+def load(player_dir):
+    account, matches = load_saved(player_dir)
     rows, avgs = summarize(matches, account["puuid"])  # remakes already left out
     targets = {c["champion"]: main_role(rows, c["champion"]) for c in avgs}
-    return account, rows, [c["champion"] for c in avgs], targets, load_baseline(Path(data_dir) / "baseline", targets)
+    return account, rows, [c["champion"] for c in avgs], targets, load_baseline(BASE_DIR, targets)
 
 
 st.title("Epoch: you vs high rank")
+with st.container(border=True):
+    left, right = st.columns([3, 1], vertical_alignment="bottom")
+    riot_id = left.text_input("Riot ID (NA)", value="KONNOR#1983", help="Anyone's Name#TAG on NA; no key needed from them")
+    if right.button("Load last 20 games"):
+        try:
+            with st.spinner(f"Loading {riot_id} (about 30 seconds)"):
+                folder = load_player(riot_id, DATA_DIR, log=lambda m: None)
+            load.clear()
+            st.session_state["player"] = str(folder)
+        except (RiotError, ValueError) as e:
+            st.error(str(e))
+    players = list_players(DATA_DIR)
+    if not players:
+        st.info("No player loaded yet. Type a Riot ID and press Load.")
+        st.stop()
+    dirs = [str(p["dir"]) for p in players]
+    labels = {str(p["dir"]): p["label"] for p in players}
+    if st.session_state.get("player") not in dirs:  # first visit: the player in the box (KONNOR#1983), else the first
+        typed = [d for d in dirs if labels[d].lower() == riot_id.strip().lower()]
+        st.session_state["player"] = (typed or dirs)[0]
+    player_dir = st.selectbox("Player", dirs, key="player", format_func=labels.get)
+
 try:
-    account, rows, champs, targets, base = load(str(DATA_DIR))
+    account, rows, champs, targets, base = load(player_dir)
 except FileNotFoundError:
-    st.error(f"Nothing saved in {DATA_DIR}. Run: python -m epoch pull --riot-id Name#TAG --count 20")
+    st.error(f"Nothing saved in {player_dir}. Load the player again.")
+    st.stop()
+if not champs:
+    st.warning("No games to compare for this player (remakes are left out).")
     st.stop()
 
 games = {c: sum(r["champion"] == c for r in rows) for c in champs}
@@ -36,12 +64,20 @@ champ = st.selectbox("Champion", champs, index=0, format_func=lambda c: f"{c} ({
 role = targets[champ]
 mine_rows = [r for r in rows if r["champion"] == champ and r["role"] == role]
 base_rows = base.get(champ, [])
-st.caption(f"{account.get('gameName')}#{account.get('tagLine')} on {champ} {role}: {len(mine_rows)} of your games "
+st.caption(f"{account.get('gameName')}#{account.get('tagLine')} on {champ} {role}: {len(mine_rows)} games "
            f"vs {len(base_rows)} NA Master+ ranked games. Remakes left out.")
 
 mine, high = average(mine_rows), average(base_rows)
 if not high:
-    st.warning(f"No high-rank games saved yet for {champ} {role}. Run: python -m epoch baseline")
+    st.warning(f"No high-rank games saved yet for {champ} {role}.")
+    if st.button(f"Fetch NA Master+ games for {champ} {role} (up to 10 minutes)"):
+        try:
+            with st.spinner(f"Looking through NA Master+ games for {champ} {role}"):
+                collect({champ: role}, BASE_DIR, max_minutes=10, log=lambda m: None)
+            load.clear()
+            st.rerun()
+        except RiotError as e:
+            st.error(str(e))
     st.stop()
 
 lines = compare(mine, high)
