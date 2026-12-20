@@ -92,6 +92,19 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(counts, {"Malzahar": baseline.MAX_PER_PLAYER})  # 10 of the 30, not all of one player's games
         self.assertIn(("main", baseline.FOLLOW_GAMES, baseline.RANKED_SOLO), reg.id_calls)
 
+    def test_one_player_counts_for_at_most_10_games_however_they_were_found(self):
+        # "main" is in 14 games found on the walk (not by following): only the newest 10 count.
+        games = {f"NA1_{i}": game(f"NA1_{i}", "main") for i in range(14)}
+        for i, g in enumerate(games.values()):
+            g["info"]["gameCreation"] = 100 - i
+        reg = Regional({"other": list(games)}, games)
+        self.assertEqual(self.collect(reg, puuids=("other",), per_champ=50), {"Malzahar": 10})
+        self.assertEqual(len(reg.asked), 14)
+        rows = load_baseline(self.dir, TARGETS)["Malzahar"]
+        self.assertEqual(sorted(r["match_id"] for r in rows), sorted(f"NA1_{i}" for i in range(10)))
+        (self.dir / "rows.jsonl").unlink()  # the same cap on the raw matches alone
+        self.assertEqual(len(load_baseline(self.dir, TARGETS)["Malzahar"]), 10)
+
     def test_does_not_follow_a_player_who_is_not_on_the_ladder(self):
         games = {f"NA1_{i}": game(f"NA1_{i}", "visitor") for i in range(3)}
         reg = Regional({"main": ["NA1_0"], "visitor": list(games)}, games)

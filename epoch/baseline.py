@@ -7,8 +7,8 @@ keeps every match id already looked at so a second run never asks twice, and row
 every player in every match looked at, so a champion added later is served from what was already fetched.
 
 A blind walk down the ladder finds a given champion in about 1 match in 80, so a high-rank player seen on a
-target champion is followed: more of that player's history is looked at, up to MAX_PER_PLAYER games per
-champion, so that no single player makes up the baseline.
+target champion is followed: more of that player's history is looked at. One player counts for at most
+MAX_PER_PLAYER games on one champion (the newest ones), so that no single player makes up the baseline.
 """
 import json
 import time
@@ -21,7 +21,7 @@ from .summary import game_row
 LEAGUES = ["challengerleagues", "grandmasterleagues", "masterleagues"]
 RANKED_SOLO = 420
 PER_CHAMP = 50       # high-rank games wanted per champion and role (epoch baseline --per-champ)
-MAX_PER_PLAYER = 10  # following one player stops at this many games on one champion
+MAX_PER_PLAYER = 10  # one player counts for at most this many games on one champion
 FOLLOW_GAMES = 100   # how far back a followed player's ranked history is looked at (the Match-V5 maximum)
 MISS_STREAK = 15     # stop following after this many games in a row without a target champion
 
@@ -66,7 +66,8 @@ def cached_rows(base_dir):
 
 
 def load_baseline(base_dir, targets):
-    """{champion: [rows]} from the saved baseline matches and the row cache (a game counts once)."""
+    """{champion: [rows]} from the saved baseline matches and the row cache. A game counts once, and one player
+    counts for at most MAX_PER_PLAYER games on a champion: the newest ones."""
     by_champ = {c: [] for c in targets}
     have = set()
     for path in sorted((Path(base_dir) / "matches").glob("*.json")):
@@ -77,6 +78,13 @@ def load_baseline(base_dir, targets):
         if targets.get(r["champion"]) == r["role"] and (r["match_id"], r["puuid"]) not in have:
             by_champ[r["champion"]].append(r)
             have.add((r["match_id"], r["puuid"]))
+    for champ, rows in by_champ.items():
+        kept, per_player = [], Counter()
+        for r in sorted(rows, key=lambda r: r["created"], reverse=True):
+            per_player[r["puuid"]] += 1
+            if per_player[r["puuid"]] <= MAX_PER_PLAYER:
+                kept.append(r)
+        by_champ[champ] = kept
     return by_champ
 
 
@@ -124,7 +132,8 @@ def collect(targets, base_dir, per_champ=PER_CHAMP, max_minutes=15, games_per_pl
             if hits:
                 (matches_dir / f"{mid}.json").write_text(json.dumps(match), encoding="utf-8")
             for r in hits:
-                counts[r["champion"]] += 1
+                if by_player[(r["puuid"], r["champion"])] < MAX_PER_PLAYER:  # past that the player counts no more
+                    counts[r["champion"]] += 1
                 by_player[(r["puuid"], r["champion"])] += 1
                 if r["puuid"] in on_ladder and r["puuid"] not in followed and r["puuid"] not in to_follow:
                     to_follow.append(r["puuid"])
