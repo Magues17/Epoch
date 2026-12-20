@@ -51,7 +51,8 @@ class GapTest(unittest.TestCase):
         self.assertAlmostEqual(self.lines["gold_min"]["gap"], 0.0)
 
     def test_biggest_three_below_only(self):
-        self.assertEqual([g["key"] for g in self.gaps], ["deaths", "cs_min", "kda"])  # dmg_share -10% is 4th
+        # CS is a laner's key stat and counts double: -25% ties deaths -50% and is listed first; dmg_share -10% is 4th
+        self.assertEqual([g["key"] for g in self.gaps], ["cs_min", "deaths", "kda"])
 
     def test_fewer_than_three_when_mostly_above(self):
         lines = compare(dict(kda=4, deaths=3, cs_min=9, gold_min=500, vision_min=2, dmg_share=0.3, kp=0.5, win_rate=0.6),
@@ -65,7 +66,7 @@ class GapTest(unittest.TestCase):
         self.assertEqual(lines["cs_min"]["gap"], 0.0)
 
     def test_sentence(self):
-        s = gap_sentence(self.gaps[0], "Malzahar")
+        s = gap_sentence(self.lines["deaths"], "Malzahar")
         self.assertEqual(s, "Deaths per game: You die 6.0 times a game; high-rank Malzahar players die 4.0 times. That is 50% worse.")
 
 

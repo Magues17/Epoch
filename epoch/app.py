@@ -8,7 +8,8 @@ import streamlit as st
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # streamlit run puts only epoch/ on the path
 
 from epoch.baseline import collect, load_baseline
-from epoch.compare import average, biggest_gaps, compare, gap_sentence, low_confidence, main_role, sample_line
+from epoch.compare import (average, biggest_gaps, compare, gap_sentence, low_confidence, main_role, sample_line,
+                           stat_set_line)
 from epoch.matches import game_lines, game_sample_line, game_title, match_list
 from epoch.players import list_players, load_player
 from epoch.riot_client import RiotClient, RiotError
@@ -75,7 +76,8 @@ if not champs:
     st.stop()
 
 FMT = {"kda": "{:.2f}", "deaths": "{:.1f}", "cs_min": "{:.1f}", "gold_min": "{:.0f}", "vision_min": "{:.2f}",
-       "dmg_share": "{:.0%}", "kp": "{:.0%}", "win_rate": "{:.0%}"}
+       "dmg_share": "{:.0%}", "kp": "{:.0%}", "win_rate": "{:.0%}", "assists": "{:.1f}", "xp_min": "{:.0f}",
+       "wards_placed_10": "{:.1f}", "wards_killed_10": "{:.1f}"}
 BAR = {"You as % of high rank": st.column_config.ProgressColumn(
     help="100% = high-rank level; for deaths, fewer is better", format="%d%%", min_value=0, max_value=200)}
 
@@ -104,6 +106,7 @@ def matches_section():
     if g_lines is None:
         st.warning(f"No high-rank games saved yet for {g_champ} {g_role}.")
         return
+    st.caption(stat_set_line(g_role, average(g_base)))
     stat_table(g_lines)
     line = game_sample_line(len(g_base))
     st.caption(f":orange[{line}]" if len(g_base) < 10 else line)
@@ -167,7 +170,8 @@ if not high:
     trend_section()
     st.stop()
 
-lines = compare(mine, high)
+lines = compare(mine, high, role)  # the stat set of this role: support, or laner and jungle
+st.caption(stat_set_line(role, high))
 stat_table(lines)
 sample_caption(len(mine_rows), len(base_rows))
 

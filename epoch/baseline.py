@@ -65,6 +65,15 @@ def cached_rows(base_dir):
     return rows
 
 
+def stale_matches(base_dir, targets):
+    """Match ids of cached target rows that were saved before XP and ward counts were kept and have no raw match
+    saved. Asking for such a match once more saves it raw, and load_baseline then reads the full row from it."""
+    matches_dir = Path(base_dir) / "matches"
+    stale = dict.fromkeys(r["match_id"] for r in cached_rows(base_dir)
+                          if targets.get(r["champion"]) == r["role"] and r.get("wards_placed_10") is None)
+    return [mid for mid in stale if not (matches_dir / f"{mid}.json").exists()]
+
+
 def load_baseline(base_dir, targets):
     """{champion: [rows]} from the saved baseline matches and the row cache. A game counts once, and one player
     counts for at most MAX_PER_PLAYER games on a champion: the newest ones."""
@@ -101,13 +110,28 @@ def collect(targets, base_dir, per_champ=PER_CHAMP, max_minutes=15, games_per_pl
     by_player = Counter((r["puuid"], r["champion"]) for rs in saved.values() for r in rs)
     full = lambda: all(n >= per_champ for n in counts.values())
     log(f"start: {counts}")
-    if full():  # nothing to ask Riot for
+    stale = stale_matches(base_dir, targets)
+    if full() and not stale:  # nothing to ask Riot for
         log("done: 0 matches looked at this run; all targets full")
         return counts
     platform = platform or RiotClient(region="na1")
     regional = regional or RiotClient()
     deadline = clock() + max_minutes * 60
     stop = lambda: full() or clock() > deadline
+    refreshed = 0
+    for mid in stale:  # games counted already, saved without XP and ward counts: fetch them again, keep them raw
+        if clock() > deadline:
+            break
+        try:
+            (matches_dir / f"{mid}.json").write_text(json.dumps(regional.match(mid)), encoding="utf-8")
+            refreshed += 1
+        except RiotError as e:
+            log(f"skip {mid}: {e}")
+    if stale:
+        log(f"refreshed {refreshed} of {len(stale)} saved games that had no XP or ward counts")
+    if full():
+        log("done: 0 matches looked at this run; all targets full")
+        return counts
     ladder = high_rank_puuids(platform)
     on_ladder = set(ladder)
     wanted = lambda puuid: [c for c in targets if counts[c] < per_champ and 0 < by_player[(puuid, c)] < MAX_PER_PLAYER]

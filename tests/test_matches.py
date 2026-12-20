@@ -113,7 +113,7 @@ class WindowMatchesTest(unittest.TestCase):
         w.match_table.selectRow(1)
         self.assertTrue(w.game_head.text().endswith("Malzahar MIDDLE, Win, 5/3/7"))
         self.assertEqual(w.game_table.rowCount(), 7)
-        self.assertEqual(w.game_table.item(0, 0).text(), "KDA")
+        self.assertEqual(w.game_table.item(0, 0).text(), "CS per minute")  # the laner set: CS first
         self.assertFalse(w.game_table.isHidden())
         self.assertEqual(w.game_sample.text(), "this game vs 12 high-rank games")
         self.assertFalse(w.game_gaps.isHidden())
@@ -162,7 +162,7 @@ class PageMatchesTest(unittest.TestCase):
     def test_picked_game_shows_against_high_rank(self):
         at = self.run_page(pick=0, mine=3, high=12)
         game = at.dataframe[-1].value
-        self.assertEqual(list(game["Stat"])[0], "KDA")
+        self.assertEqual(list(game["Stat"])[0], "CS per minute")  # the laner set: CS first
         self.assertNotIn("Win rate", list(game["Stat"]))
         self.assertIn("this game vs 12 high-rank games", [c.value for c in at.caption])
 

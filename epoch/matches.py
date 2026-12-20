@@ -39,12 +39,13 @@ def game_title(row):
 
 
 def game_lines(row, base_rows):
-    """This one game against the average of the high-rank rows (compare.compare), without win rate.
+    """This one game against the average of the high-rank rows (compare.compare, the stat set of the game's
+    role), without win rate.
     None when there is no high-rank game for this champion and role."""
     mine, high = average([row]), average(base_rows)
     if not mine or not high:
         return None
-    return [l for l in compare(mine, high) if l["key"] not in GAME_SKIP]
+    return [l for l in compare(mine, high, row["role"]) if l["key"] not in GAME_SKIP]
 
 
 def game_sample_line(high_n, minimum=MIN_GAMES):

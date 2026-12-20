@@ -13,7 +13,8 @@ import threading
 from pathlib import Path
 
 from epoch.baseline import collect, load_baseline
-from epoch.compare import average, biggest_gaps, compare, gap_sentence, low_confidence, main_role, sample_line
+from epoch.compare import (average, biggest_gaps, compare, gap_sentence, low_confidence, main_role, sample_line,
+                           stat_set_line)
 from epoch.matches import game_lines, game_sample_line, game_title, match_list
 from epoch.players import list_players, load_player
 from epoch.riot_client import RiotClient, RiotError
@@ -24,7 +25,8 @@ REPO = Path(__file__).resolve().parent.parent
 DATA_DIR = REPO / "data"
 ICON = REPO / "assets" / "epoch.ico"
 FMT = {"kda": "{:.2f}", "deaths": "{:.1f}", "cs_min": "{:.1f}", "gold_min": "{:.0f}", "vision_min": "{:.2f}",
-       "dmg_share": "{:.0%}", "kp": "{:.0%}", "win_rate": "{:.0%}"}
+       "dmg_share": "{:.0%}", "kp": "{:.0%}", "win_rate": "{:.0%}", "assists": "{:.1f}", "xp_min": "{:.0f}",
+       "wards_placed_10": "{:.1f}", "wards_killed_10": "{:.1f}"}
 BAR_MAX = 200  # the bar is full at 200% of high rank, as on the page
 
 
@@ -447,8 +449,9 @@ def make_window(data_dir=DATA_DIR):
                 self.fetch_btn.show()
                 return
 
-            lines = compare(mine, high)
+            lines = compare(mine, high, role)  # the stat set of this role: support, or laner and jungle
             self._fill_stat_table(self.table, lines)
+            self.summary.setText(f"{self.summary.text()}\n{stat_set_line(role, high)}")
             self.set_sample(self.sample, len(self.mine_rows), len(self.base_rows))
 
             gaps = biggest_gaps(lines)
@@ -568,6 +571,9 @@ def make_window(data_dir=DATA_DIR):
                 self.game_status.setStyleSheet("color: #8a5a00;")
                 self.game_status.show()
                 return
+            self.game_status.setText(stat_set_line(role, average(base_rows)))  # which stat set this game is read with
+            self.game_status.setStyleSheet("color: gray;")
+            self.game_status.show()
             self._fill_stat_table(self.game_table, lines)
             self.game_sample.setStyleSheet(f"color: {'#8a5a00' if len(base_rows) < 10 else 'gray'};")
             self.game_sample.setText(game_sample_line(len(base_rows)))
