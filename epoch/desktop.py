@@ -1116,7 +1116,7 @@ def make_window(data_dir=DATA_DIR, pull_on_open=False, client=None):
             self.build_pick.blockSignals(True)
             self.build_pick.clear()
             for champ, role, n in goals.pairs(self.rows):
-                self.build_pick.addItem(f"{champ} {role} ({n} game{'' if n == 1 else 's'})", (champ, role))
+                self.build_pick.addItem(f"{champ} {role} ({n} game{'' if n == 1 else 's'})", goals.pair_key(champ, role))
             self.build_pick.blockSignals(False)
             self.builds_drawn = None
             self.show_builds()
@@ -1138,7 +1138,7 @@ def make_window(data_dir=DATA_DIR, pull_on_open=False, client=None):
                 for w in body:
                     w.hide()
                 return
-            champ, role = pick[1]
+            champ, role = pick[1].split("|")
             v = builds.view(self.rows, self.base_for(champ, role), tl_dir, items, champ, role)
             self.build_view = v  # what is drawn now
             self.build_head.setText(builds.caption(self.you(), v))
