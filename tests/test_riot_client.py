@@ -45,6 +45,23 @@ class RiotClientTest(unittest.TestCase):
         self.assertNotIn("SECRET", first.full_url)
         self.assertNotIn("SECRET", repr(c))
 
+    def test_start_time_asks_only_for_games_since_then(self):
+        fake = FakeOpen(ok([]))
+        c = RiotClient(key="SECRET", urlopen=fake, sleep=lambda s: None)
+        self.assertEqual(c.match_ids("p1", count=100, start_time=1766000000), [])
+        self.assertEqual(fake.requests[0].full_url, "https://americas.api.riotgames.com/lol/match/v5/matches/by-puuid/p1/ids"
+                                                    "?start=0&count=100&startTime=1766000000")
+
+    def test_log_gets_one_line_per_request_sent_and_never_the_key(self):
+        lines = []
+        fake = FakeOpen(http_error(429, {"Retry-After": "1"}), ok({"metadata": {}}), ok(["NA1_1"]))
+        c = RiotClient(key="SECRET", urlopen=fake, sleep=lambda s: None, min_interval=0, log=lines.append)
+        c.match("NA1_1")  # sent twice: the 429, then the answer
+        c.match_ids("p1", count=2)
+        self.assertEqual(lines, ["GET /lol/match/v5/matches/NA1_1", "GET /lol/match/v5/matches/NA1_1",
+                                 "GET /lol/match/v5/matches/by-puuid/p1/ids?start=0&count=2"])
+        self.assertFalse(any("SECRET" in line for line in lines))
+
     def test_429_waits_retry_after_then_succeeds(self):
         waits = []
         fake = FakeOpen(http_error(429, {"Retry-After": "3"}), ok({"metadata": {}}))

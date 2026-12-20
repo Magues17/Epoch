@@ -46,8 +46,9 @@ def split_riot_id(riot_id):
 
 class RiotClient:
     def __init__(self, key=None, region=REGIONAL, urlopen=urllib.request.urlopen, sleep=time.sleep,
-                 min_interval=MIN_INTERVAL):
+                 min_interval=MIN_INTERVAL, log=None):
         self._key = key or read_key()
+        self._log = log  # called with "GET <path and query>" for every request sent; the key is only in a header
         self.base = f"https://{region}.api.riotgames.com"
         self._urlopen = urlopen
         self._sleep = sleep
@@ -58,7 +59,8 @@ class RiotClient:
         return f"RiotClient(base={self.base!r})"
 
     def get(self, path, **params):
-        url = self.base + path + ("?" + urllib.parse.urlencode(params) if params else "")
+        query = "?" + urllib.parse.urlencode(params) if params else ""
+        url = self.base + path + query
         # A named User-Agent: the default Python-urllib one gets a Cloudflare 1010 block.
         req = urllib.request.Request(url, headers={"X-Riot-Token": self._key, "User-Agent": "epoch/0.1"})
         for attempt in range(MAX_RETRIES + 1):
@@ -66,6 +68,8 @@ class RiotClient:
             if wait > 0:
                 self._sleep(wait)
             self._last = time.monotonic()
+            if self._log:
+                self._log(f"GET {path}{query}")
             try:
                 with self._urlopen(req, timeout=20) as resp:
                     return json.loads(resp.read().decode("utf-8"))
@@ -90,8 +94,11 @@ class RiotClient:
         q = urllib.parse.quote
         return self.get(f"/riot/account/v1/accounts/by-riot-id/{q(game_name)}/{q(tag_line)}")
 
-    def match_ids(self, puuid, count=20, start=0, queue=None):
+    def match_ids(self, puuid, count=20, start=0, queue=None, start_time=None):
+        """Newest first. start_time (seconds since 1970): only games from then on."""
         extra = {"queue": queue} if queue else {}
+        if start_time is not None:
+            extra["startTime"] = int(start_time)
         return self.get(f"/lol/match/v5/matches/by-puuid/{puuid}/ids", start=start, count=count, **extra)
 
     def match(self, match_id):

@@ -43,9 +43,13 @@ class FakeClient:
     def account_by_riot_id(self, name, tag):
         return self.accounts[(name, tag)]
 
-    def match_ids(self, puuid, count=20):
+    def match_ids(self, puuid, count=20, start=0, start_time=None):
         self.calls.append(("ids", puuid, count))
-        return [m["metadata"]["matchId"] for m in self.games[puuid]][:count]
+        return [m["metadata"]["matchId"] for m in self.games[puuid]][start:start + count]
+
+    def timeline(self, mid):
+        self.calls.append(("timeline", mid))
+        return {"info": {"frames": []}}
 
     def match(self, mid):
         self.calls.append(("match", mid))
@@ -62,7 +66,7 @@ class LoadPlayerTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_saves_last_20_into_own_folder_and_skips_saved(self):
-        folder = load_player("Big Son#NA1", self.data, client=self.client, log=lambda m: None)
+        folder = load_player("Big Son#NA1", self.data, client=self.client, log=lambda m: None)["folder"]
         self.assertEqual(folder, self.data / "players" / "big_son-na1")
         self.assertIn(("ids", "son", 20), self.client.calls)
         self.assertEqual(sorted(p.name for p in (folder / "matches").glob("*.json")),
@@ -72,7 +76,7 @@ class LoadPlayerTest(unittest.TestCase):
         self.assertEqual([c for c in self.client.calls if c[0] == "match"], [])  # nothing fetched twice
 
     def test_remakes_left_out_for_the_loaded_player(self):
-        folder = load_player("Big Son#NA1", self.data, client=self.client, log=lambda m: None)
+        folder = load_player("Big Son#NA1", self.data, client=self.client, log=lambda m: None)["folder"]
         account, matches = load_saved(folder)
         rows, avgs = summarize(matches, account["puuid"])
         self.assertEqual([r["match_id"] for r in rows], ["NA1_12", "NA1_11"])

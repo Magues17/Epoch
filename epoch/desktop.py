@@ -3,6 +3,8 @@
 Same features as the page (epoch/app.py): Riot ID box and Load, Player and Champion picks, the summary
 line, the stat table with a bar for "You as % of high rank", Biggest gaps, the Master+ fetch button when
 there is no baseline yet, and the minute-by-minute chart (CS, Gold, XP or Vision, picked above it). Slow Riot calls run off the window's thread.
+When the window opens, and on Load, only the games newer than the newest saved one are pulled, with their
+timelines, on a thread; the view is drawn again when there are new games and a small line says how many.
 A second tab, Matches, lists the player's recent games; picking one shows that game next to the high-rank baseline
 for its champion and role. A third tab, Trend, draws the rolling average of the player's saved games per stat
 with the high-rank average as a flat line, for all games or one champion and role. A fourth tab, Deaths, plots
@@ -17,7 +19,7 @@ from epoch.baseline import collect, load_baseline
 from epoch.compare import (average, biggest_gaps, compare, gap_sentence, low_confidence, main_role, sample_line,
                            stat_set_line)
 from epoch.matches import game_lines, game_sample_line, game_title, match_list
-from epoch.players import list_players, load_player
+from epoch.players import file_log, list_players, load_player, pulled_line
 from epoch.riot_client import RiotClient, RiotError
 from epoch.summary import load_saved, summarize
 from epoch import deaths, timelines, trend
@@ -45,8 +47,10 @@ def table_rows(lines):
              round(max(0.0, 1 + l["gap"]) * 100)) for l in lines]
 
 
-def make_window(data_dir=DATA_DIR):
-    """The Epoch window (not yet shown). Needs a QApplication."""
+def make_window(data_dir=DATA_DIR, pull_on_open=False, client=None):
+    """The Epoch window (not yet shown). Needs a QApplication. pull_on_open: ask Riot for the shown player's new
+    games as the window opens (the app does; a test window only when it asks). client: a stand-in for RiotClient
+    in the pull."""
     from PySide6.QtCharts import QBarCategoryAxis, QBarSeries, QBarSet, QChart, QChartView, QLineSeries, QValueAxis
     from PySide6.QtCore import QObject, QPointF, QRectF, Qt, Signal
     from PySide6.QtGui import QColor, QIcon, QPainter, QPen
@@ -147,7 +151,8 @@ def make_window(data_dir=DATA_DIR):
             row = QHBoxLayout()
             self.riot_id = QLineEdit("KONNOR#1983")
             self.riot_id.setToolTip("Anyone's Name#TAG on NA; no key needed from them")
-            self.load_btn = QPushButton("Load last 20 games")
+            self.load_btn = QPushButton("Load games")
+            self.load_btn.setToolTip("A new player: the last 20 games. A saved player: only the games since the newest saved one.")
             self.load_btn.clicked.connect(self.load_player)
             self.riot_id.returnPressed.connect(self.load_player)
             row.addWidget(self.riot_id, 3)
@@ -157,6 +162,10 @@ def make_window(data_dir=DATA_DIR):
             self.player = QComboBox()
             self.player.currentIndexChanged.connect(self.player_changed)
             bv.addWidget(self.player)
+            self.pulled = QLabel()  # the result of the last pull: "KONNOR#1983: 2 new games pulled"
+            self.pulled.setStyleSheet("color: gray; font-size: 11px;")
+            self.pulled.hide()
+            bv.addWidget(self.pulled)
             v.addWidget(box)
 
             v.addWidget(QLabel("Champion"))
@@ -227,7 +236,13 @@ def make_window(data_dir=DATA_DIR):
             self.tabs.currentChanged.connect(lambda _: self.show_deaths())
             self.setCentralWidget(self.tabs)
             self.game_base = {}  # (champion, role) -> high-rank rows, for games off the champion's main role
+            self.opening = True  # the first draw starts no fetch of its own: the pull goes first and draws again
             self.refresh_players(select_typed=True)
+            self.opening = False
+            if pull_on_open and self.player.currentData() is not None:
+                self.pull(self.player.currentText(), switch=False)
+            elif self.chart_waits():
+                self.show_cs(self.champ.currentData())
 
         def _stat_table(self):
             """Stat, You, High rank, and the 'You as % of high rank' bar."""
@@ -455,13 +470,27 @@ def make_window(data_dir=DATA_DIR):
 
         # ---- player ----------------------------------------------------------
         def load_player(self):
-            riot_id = self.riot_id.text()
+            self.pull(self.riot_id.text(), switch=True)
 
-            def done(folder):
-                self.cache.clear()
-                self.game_base.clear()
-                self.refresh_players(select=str(folder))
-            self.run(f"Loading {riot_id} (about 30 seconds)", lambda: load_player(riot_id, data_dir, log=lambda m: None), done)
+        def pull(self, riot_id, switch):
+            """Ask Riot, on a thread, for this player's games newer than the newest saved one (a player not saved
+            yet: the last 20) and their timelines; draw again when something changed. switch: show that player."""
+            def done(got):
+                folder = str(got["folder"])
+                if got["new"] or (switch and folder != self.player.currentData()):
+                    self.cache.clear()
+                    self.game_base.clear()
+                    self.refresh_players(select=folder if switch else None)
+                elif self.chart_waits():
+                    self.show_cs(self.champ.currentData())
+                self.pulled.setText(pulled_line(got["label"], got["new"]))
+                self.pulled.show()
+            self.run(f"Checking Riot for new games of {riot_id}",
+                     lambda: load_player(riot_id, data_dir, client=client, log=file_log(data_dir / "pull.log")), done)
+
+        def chart_waits(self):
+            """The minute-by-minute chart was left undrawn because a fetch for it could not start then."""
+            return self.champ.currentData() is not None and not self.cs_head.isHidden() and self.chart.isHidden()
 
         def refresh_players(self, select=None, select_typed=False):
             players = list_players(data_dir)
@@ -566,7 +595,7 @@ def make_window(data_dir=DATA_DIR):
             missing = [r["match_id"] for r in self.mine_rows + self.base_rows
                        if not (tl_dir / f"{r['match_id']}.json").exists()]
             if missing:
-                if self.busy:
+                if self.busy or self.opening:
                     return
                 n = len(missing)
                 self.run(f"Fetching minute-by-minute data for {n} games (about {n * 1.2:.0f} seconds)",
@@ -861,7 +890,7 @@ def main(argv=None):
     ap.add_argument("--data-dir", type=Path, default=DATA_DIR)
     args, qt_args = ap.parse_known_args(argv)
     app = QApplication([sys.argv[0]] + qt_args)
-    w = make_window(args.data_dir)
+    w = make_window(args.data_dir, pull_on_open=True)
     w.show()
     return app.exec()
 

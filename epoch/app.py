@@ -12,7 +12,7 @@ from epoch.baseline import collect, load_baseline
 from epoch.compare import (average, biggest_gaps, compare, gap_sentence, low_confidence, main_role, sample_line,
                            stat_set_line)
 from epoch.matches import game_lines, game_sample_line, game_title, match_list
-from epoch.players import list_players, load_player
+from epoch.players import file_log, list_players, load_player, pulled_line
 from epoch.riot_client import RiotClient, RiotError
 from epoch.summary import load_saved, summarize
 from epoch import deaths, timelines, trend
@@ -48,12 +48,15 @@ st.title("Epoch: you vs high rank")
 with st.container(border=True):
     left, right = st.columns([3, 1], vertical_alignment="bottom")
     riot_id = left.text_input("Riot ID (NA)", value="KONNOR#1983", help="Anyone's Name#TAG on NA; no key needed from them")
-    if right.button("Load last 20 games"):
+    if right.button("Load games", help="A new player: the last 20 games. A saved player: only the games since the "
+                                       "newest saved one."):
         try:
-            with st.spinner(f"Loading {riot_id} (about 30 seconds)"):
-                folder = load_player(riot_id, DATA_DIR, log=lambda m: None)
-            load.clear()
-            st.session_state["player"] = str(folder)
+            with st.spinner(f"Checking Riot for new games of {riot_id}"):
+                got = load_player(riot_id, DATA_DIR, log=file_log(DATA_DIR / "pull.log"))
+            if got["new"]:
+                load.clear()
+            st.session_state["player"] = str(got["folder"])
+            st.caption(pulled_line(got["label"], got["new"]))
         except (RiotError, ValueError) as e:
             st.error(str(e))
     players = list_players(DATA_DIR)
