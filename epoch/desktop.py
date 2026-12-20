@@ -4,7 +4,8 @@ Same features as the page (epoch/app.py): Riot ID box and Load, Player and Champ
 line, the stat table with a bar for "You as % of high rank", Biggest gaps, the Master+ fetch button when
 there is no baseline yet, and the minute-by-minute chart (CS, Gold, XP or Vision, picked above it). Slow Riot calls run off the window's thread.
 A second tab, Matches, lists the player's recent games; picking one shows that game next to the high-rank baseline
-for its champion and role.
+for its champion and role. A third tab, Trend, draws the rolling average of the player's saved games per stat
+with the high-rank average as a flat line, for all games or one champion and role.
 """
 import argparse
 import sys
@@ -17,7 +18,7 @@ from epoch.matches import game_lines, game_sample_line, game_title, match_list
 from epoch.players import list_players, load_player
 from epoch.riot_client import RiotClient, RiotError
 from epoch.summary import load_saved, summarize
-from epoch import timelines
+from epoch import timelines, trend
 
 REPO = Path(__file__).resolve().parent.parent
 DATA_DIR = REPO / "data"
@@ -179,6 +180,7 @@ def make_window(data_dir=DATA_DIR):
             self.tabs.setDocumentMode(True)
             self.tabs.addTab(scroll, "You vs high rank")
             self.tabs.addTab(self._matches_tab(), "Matches")
+            self.tabs.addTab(self._trend_tab(), "Trend")
             self.setCentralWidget(self.tabs)
             self.game_base = {}  # (champion, role) -> high-rank rows, for games off the champion's main role
             self.refresh_players(select_typed=True)
@@ -262,6 +264,53 @@ def make_window(data_dir=DATA_DIR):
             scroll.setWidget(body)
             return scroll
 
+        def _trend_tab(self):
+            """The Trend tab: Champion and Role picks, then one chart per stat (rolling average vs the flat
+            high-rank line) with a sentence under it."""
+            body = QWidget()
+            v = QVBoxLayout(body)
+            v.setContentsMargins(18, 14, 18, 14)
+            picks = QHBoxLayout()
+            self.trend_champ, self.trend_role = QComboBox(), QComboBox()
+            for text, combo in (("Champion", self.trend_champ), ("Role", self.trend_role)):
+                picks.addWidget(QLabel(text))
+                combo.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+                combo.currentIndexChanged.connect(lambda _: self.show_trend())
+                picks.addWidget(combo)
+                picks.addSpacing(14)
+            picks.addStretch(1)
+            v.addLayout(picks)
+            self.trend_head = QLabel()
+            self.trend_head.setWordWrap(True)
+            self.trend_head.setStyleSheet("color: gray;")
+            v.addWidget(self.trend_head)
+            self.trend_sample = QLabel()
+            self.trend_sample.setWordWrap(True)
+            v.addWidget(self.trend_sample)
+            self.trend_note = QLabel()
+            self.trend_note.setWordWrap(True)
+            self.trend_note.setStyleSheet("color: #8a5a00;")
+            v.addWidget(self.trend_note)
+            self.trend_charts, self.trend_lines, self.trend_heads = {}, {}, {}
+            for key, label, _ in trend.STATS:
+                self.trend_heads[key] = self._heading(label)
+                v.addWidget(self.trend_heads[key])
+                view = QChartView()
+                view.setRenderHint(QPainter.Antialiasing)
+                view.setMinimumHeight(240)
+                self.trend_charts[key] = view
+                v.addWidget(view)
+                line = QLabel()
+                line.setWordWrap(True)
+                self.trend_lines[key] = line
+                v.addWidget(line)
+            v.addStretch(1)
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.NoFrame)
+            scroll.setWidget(body)
+            return scroll
+
         def set_sample(self, label, mine_n, high_n):
             """The sample-size line under a comparison: gray, or amber with the flag when it is low confidence."""
             label.setStyleSheet(f"color: {'#8a5a00' if low_confidence(mine_n, high_n) else 'gray'};")
@@ -334,6 +383,7 @@ def make_window(data_dir=DATA_DIR):
                 self.clear_view()
                 self.rows = []
                 self.fill_matches()
+                self.fill_trend()
                 self.set_status("No player loaded yet. Type a Riot ID and press Load.", warn=True)
                 return
             self.player_changed()
@@ -349,10 +399,12 @@ def make_window(data_dir=DATA_DIR):
                 self.clear_view()
                 self.rows = []
                 self.fill_matches()
+                self.fill_trend()
                 self.set_status(f"Nothing saved in {player_dir}. Load the player again.", error=True)
                 return
             self.account, self.rows, champs, self.targets, self.base = self.cache[player_dir]
             self.fill_matches()
+            self.fill_trend()
             self.champ.blockSignals(True)
             self.champ.clear()
             for c in champs:
@@ -525,6 +577,84 @@ def make_window(data_dir=DATA_DIR):
                                    "".join(f"<p style='margin:4px 0'>&bull; {gap_sentence(l, champ)}</p>" for l in gaps))
             self.game_gaps_head.show()
             self.game_gaps.show()
+
+        # ---- trend tab -------------------------------------------------------
+        def fill_trend(self):
+            """The Champion and Role picks for the loaded player (all first, then most played first)."""
+            champs, roles = trend.options(self.rows)
+            for combo, everything, found in ((self.trend_champ, "All champions", champs),
+                                             (self.trend_role, "All roles", roles)):
+                combo.blockSignals(True)
+                combo.clear()
+                combo.addItem(everything, None)
+                for name, n in found:
+                    combo.addItem(f"{name} ({n} game{'' if n == 1 else 's'})", name)
+                combo.blockSignals(False)
+            self.show_trend()
+
+        def show_trend(self):
+            t = trend.trend(self.rows, self.base_for, self.trend_champ.currentData(), self.trend_role.currentData())
+            self.trend_view = t  # what is drawn now
+            a = getattr(self, "account", None) or {}
+            you = f"{a.get('gameName')}#{a.get('tagLine')}" if self.rows else "This player"
+            self.trend_head.setText(trend.caption(you, t))
+            if t["ref"]:
+                self.set_sample(self.trend_sample, len(t["games"]), t["high_n"])
+            else:
+                self.trend_sample.hide()
+            self.trend_note.setText(trend.missing_note(t))
+            self.trend_note.setVisible(bool(t["missing"]))
+            for key, _, _ in trend.STATS:
+                for w in (self.trend_heads[key], self.trend_charts[key], self.trend_lines[key]):
+                    w.setVisible(bool(t["games"]))
+                if t["games"]:
+                    self.trend_charts[key].setChart(self._trend_chart(key, you, t))
+                    self.trend_lines[key].setText(t["sentences"][key])
+
+        def _trend_chart(self, key, you, t):
+            """One stat: the player's rolling average game by game, and the high-rank average as a flat line."""
+            points, ref, n = t["series"][key], t["ref"] and t["ref"][key], len(t["games"])
+            chart = QChart()
+            if self.palette().window().color().lightness() < 128:  # Windows dark mode: dark chart too
+                chart.setTheme(QChart.ChartThemeDark)
+            mine = QLineSeries()
+            mine.setName(f"{you}, last {t['window']} games")
+            for x, value in zip(t["x"], points):
+                mine.append(x, value)
+            mine.setPointsVisible(True)  # one game is a point, not a line
+            lines = [(mine, "#e8731a")]
+            if ref is not None:
+                high = QLineSeries()
+                high.setName("High rank")
+                high.append(1, ref)
+                high.append(max(n, 2), ref)
+                lines.append((high, "#1f5fbf"))
+            for s, color in lines:
+                pen = s.pen()
+                pen.setColor(QColor(color))
+                pen.setWidth(2)
+                s.setPen(pen)
+                chart.addSeries(s)
+            values = points + ([ref] if ref is not None else [])
+            low, top = min(values), max(values)
+            pad = (top - low) * 0.15 or max(abs(top) * 0.1, 0.5)  # room above and below, so the gap fills the chart
+            x, y = QValueAxis(), QValueAxis()
+            x.setTitleText("Game (oldest to newest)")
+            x.setRange(1, max(n, 2))
+            x.setLabelFormat("%d")
+            x.setTickType(QValueAxis.TicksDynamic)
+            x.setTickAnchor(1)
+            x.setTickInterval(max(1, -(-n // 12)))
+            y.setRange(max(0.0, low - pad), top + pad)
+            y.setLabelFormat("%.0f" if key == "gold_min" else "%.2f" if key in ("kda", "vision_min") else "%.1f")
+            y.applyNiceNumbers()
+            chart.addAxis(x, Qt.AlignBottom)
+            chart.addAxis(y, Qt.AlignLeft)
+            for s in chart.series():
+                s.attachAxis(x)
+                s.attachAxis(y)
+            chart.legend().setAlignment(Qt.AlignBottom)
+            return chart
 
         def fetch_baseline(self):
             champ = self.champ.currentData()

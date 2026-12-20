@@ -13,7 +13,7 @@ from epoch.matches import game_lines, game_sample_line, game_title, match_list
 from epoch.players import list_players, load_player
 from epoch.riot_client import RiotClient, RiotError
 from epoch.summary import load_saved, summarize
-from epoch import timelines
+from epoch import timelines, trend
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--data-dir", type=Path, default=Path(__file__).resolve().parent.parent / "data")
@@ -113,6 +113,37 @@ def matches_section():
     for l in gaps:
         st.markdown(f"- {gap_sentence(l, g_champ)}")
 
+
+def trend_section():
+    """Trend: the rolling average of the saved games per stat, with the high-rank average as a flat line."""
+    st.subheader("Trend")
+    t_champs, t_roles = (dict(found) for found in trend.options(rows))
+    games_of = lambda everything, found: lambda v: everything if v is None else f"{v} ({found[v]} game{'' if found[v] == 1 else 's'})"
+    left, right = st.columns(2)
+    t_champ = left.selectbox("Champion", [None] + list(t_champs), key="trend_champ",
+                             format_func=games_of("All champions", t_champs))
+    t_role = right.selectbox("Role", [None] + list(t_roles), key="trend_role", format_func=games_of("All roles", t_roles))
+    pair_base = lambda c, r: base.get(c, []) if targets.get(c) == r else base_for(c, r)
+    t = trend.trend(rows, pair_base, t_champ, t_role)
+    you = f"{account.get('gameName')}#{account.get('tagLine')}"
+    st.caption(trend.caption(you, t))
+    if t["ref"]:
+        sample_caption(len(t["games"]), t["high_n"])
+    if t["missing"]:
+        st.caption(f":orange[{trend.missing_note(t)}]")
+    if not t["games"]:
+        return
+    mine_name = f"{you}, last {t['window']} games"
+    for key, label, _ in trend.STATS:
+        st.markdown(f"**{label}**")
+        data, lines, colors = {"Game": t["x"], mine_name: t["series"][key]}, [mine_name], ["#e8731a"]
+        if t["ref"]:
+            data["High rank"] = [t["ref"][key]] * len(t["x"])
+            lines, colors = lines + ["High rank"], colors + ["#1f5fbf"]
+        st.line_chart(data, x="Game", y=lines, color=colors, x_label="Game (oldest to newest)", y_label=label, height=260)
+        st.write(t["sentences"][key])
+
+
 games = {c: sum(r["champion"] == c for r in rows) for c in champs}
 champ = st.selectbox("Champion", champs, index=0, format_func=lambda c: f"{c} ({games[c]} games)")
 role = targets[champ]
@@ -133,6 +164,7 @@ if not high:
         except RiotError as e:
             st.error(str(e))
     matches_section()
+    trend_section()
     st.stop()
 
 lines = compare(mine, high)
@@ -169,3 +201,4 @@ st.write(timelines.gap_sentence(mine_curve, high_curve, metric=metric))
 sample_caption(len(mine_curves), len(high_curves))  # games with minute-by-minute data
 
 matches_section()
+trend_section()

@@ -99,7 +99,7 @@ class WindowMatchesTest(unittest.TestCase):
 
     def test_matches_tab_lists_every_game(self):
         w = self.window(mine=3, high=12)
-        self.assertEqual([w.tabs.tabText(i) for i in range(w.tabs.count())], ["You vs high rank", "Matches"])
+        self.assertEqual([w.tabs.tabText(i) for i in range(w.tabs.count())], ["You vs high rank", "Matches", "Trend"])
         t = w.match_table
         self.assertEqual([t.horizontalHeaderItem(c).text() for c in range(t.columnCount())],
                          ["Date", "Champion", "Role", "Result", "KDA", "CS/min", "Length"])
