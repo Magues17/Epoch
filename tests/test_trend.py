@@ -211,7 +211,7 @@ class WindowTrendTest(unittest.TestCase):
 
     def test_trend_tab_has_the_picks_and_a_chart_per_stat(self):
         w = self.window()
-        self.assertEqual([w.tabs.tabText(i) for i in range(w.tabs.count())], ["You vs high rank", "Matches", "Trend", "Deaths"])
+        self.assertEqual([w.tabs.tabText(i) for i in range(w.tabs.count())], ["You vs high rank", "Matches", "Trend", "Deaths", "Goals"])
         self.assertEqual([w.trend_champ.itemText(i) for i in range(w.trend_champ.count())],
                          ["All champions", "Malzahar (7 games)", "Zyra (2 games)"])
         self.assertEqual([w.trend_role.itemText(i) for i in range(w.trend_role.count())],
@@ -283,7 +283,7 @@ class PageTrendTest(unittest.TestCase):
 
     def test_trend_section_with_all_games(self):
         at = self.run_page()
-        self.assertEqual([h.value for h in at.subheader][-2:], ["Trend", "Deaths"])
+        self.assertEqual([h.value for h in at.subheader][-3:], ["Trend", "Deaths", "Goals"])
         self.assertEqual(at.selectbox(key="trend_champ").options, ["All champions", "Malzahar (7 games)", "Zyra (2 games)"])
         self.assertEqual(at.selectbox(key="trend_role").options, ["All roles", "MIDDLE (7 games)", "UTILITY (2 games)"])
         caps = [c.value for c in at.caption]

@@ -15,7 +15,7 @@ from epoch.matches import game_lines, game_sample_line, game_title, match_list
 from epoch.players import file_log, list_players, load_player, pulled_line
 from epoch.riot_client import RiotClient, RiotError
 from epoch.summary import load_saved, summarize
-from epoch import deaths, timelines, trend
+from epoch import deaths, goals, timelines, trend
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--data-dir", type=Path, default=Path(__file__).resolve().parent.parent / "data")
@@ -208,6 +208,63 @@ def deaths_section():
     st.write(v["sentence"])
 
 
+def goals_section():
+    """Goals: up to 3 targets per champion and role (data/goals.json), how many of the last 10 games on it hit each,
+    and a suggested starting goal from the biggest current gap."""
+    st.subheader("Goals")
+    found = goals.pairs(rows)
+    names = {goals.pair_key(c, r): f"{c} {r} ({n} game{'' if n == 1 else 's'})" for c, r, n in found}
+    key = st.selectbox("Champion and role", list(names), key="goals_pick", format_func=names.get)
+    champ_g, role_g = key.split("|")
+    you = f"{account.get('gameName')}#{account.get('tagLine')}"
+    path = goals.goals_path(DATA_DIR)
+    data = goals.load_goals(path)
+    pair_base = lambda c, r: base.get(c, []) if targets.get(c) == r else base_for(c, r)
+    g = goals.view(rows, pair_base(champ_g, role_g), data, you, champ_g, role_g, TL_DIR)
+    st.caption(goals.caption(you, g))
+
+    def save(change):  # a button's callback: runs before the next run of the page, on the file as it is then
+        data = goals.load_goals(path)
+        try:
+            change(data)
+        except ValueError as e:
+            st.session_state["goals_error"] = str(e)
+            return
+        goals.save_goals(path, data)
+
+    if g["progress"]:
+        st.table([{"Goal": p["text"], "Hit": f"{p['hits']} of {p['counted']}",
+                   "Last games (newest first)": goals.marks_text(p["marks"]),
+                   "Your average": "-" if p["average"] is None else goals.fmt_avg(p["goal"]["stat"], p["average"])}
+                  for p in g["progress"]])
+        for p in g["progress"]:
+            left, right = st.columns([5, 1], vertical_alignment="center")
+            left.write(goals.progress_line(p))
+            right.button("Remove", key=f"goals_remove_{p['goal']['stat']}", on_click=save,
+                         args=(lambda d, s=p["goal"]["stat"]: goals.remove_goal(d, you, champ_g, role_g, s),))
+    else:
+        st.write("No goals yet for this champion and role. Add one below, or use the suggested one.")
+    stats = goals.role_stats(role_g)
+    left, mid, right = st.columns([3, 2, 1], vertical_alignment="bottom")
+    stat = left.selectbox("Goal", stats, key="goals_stat", format_func=lambda k: goals.STATS[k]["label"])
+    step = goals.STATS[stat]["step"]
+    mid.number_input(f"Target ({goals.op(stat)})", min_value=0.0, value=0.0, step=float(step),
+                              key=f"goals_target_{stat}", format="%.0f" if step >= 1 else f"%.{len(str(step).split('.')[1])}f")
+    right.button("Add goal", key="goals_add", help=f"At most {goals.MAX_GOALS} goals; a goal on a stat that has one replaces it.",
+                 on_click=save, args=(lambda d: goals.add_goal(  # the values in the boxes when Add is pressed
+                     d, you, champ_g, role_g, st.session_state["goals_stat"],
+                     st.session_state[f"goals_target_{st.session_state['goals_stat']}"]),))
+    if st.session_state.get("goals_error"):
+        st.error(st.session_state.pop("goals_error"))
+    st.markdown("**Suggested goal**")
+    st.write(g["suggestion_line"])
+    s = g["suggestion"]
+    if s:
+        st.button("Add the suggested goal", key="goals_use", disabled=not g["room"],
+                  help=None if g["room"] else f"Already {goals.MAX_GOALS} goals: remove one first.", on_click=save,
+                  args=(lambda d: goals.add_goal(d, you, champ_g, role_g, s["stat"], s["target"]),))
+
+
 games = {c: sum(r["champion"] == c for r in rows) for c in champs}
 champ = st.selectbox("Champion", champs, index=0, format_func=lambda c: f"{c} ({games[c]} games)")
 role = targets[champ]
@@ -230,6 +287,7 @@ if not high:
     matches_section()
     trend_section()
     deaths_section()
+    goals_section()
     st.stop()
 
 lines = compare(mine, high, role)  # the stat set of this role: support, or laner and jungle
@@ -269,3 +327,4 @@ sample_caption(len(mine_curves), len(high_curves))  # games with minute-by-minut
 matches_section()
 trend_section()
 deaths_section()
+goals_section()

@@ -9,6 +9,8 @@ A second tab, Matches, lists the player's recent games; picking one shows that g
 for its champion and role. A third tab, Trend, draws the rolling average of the player's saved games per stat
 with the high-rank average as a flat line, for all games or one champion and role. A fourth tab, Deaths, plots
 where on a plain outline of Summoner's Rift the player died, and his deaths a game by minute bucket against high rank.
+A fifth tab, Goals, keeps up to 3 targets per champion and role (data/goals.json), counts how many of the last 10
+games on it hit each one, and suggests a starting target from the biggest current gap.
 """
 import argparse
 import sys
@@ -22,7 +24,7 @@ from epoch.matches import game_lines, game_sample_line, game_title, match_list
 from epoch.players import file_log, list_players, load_player, pulled_line
 from epoch.riot_client import RiotClient, RiotError
 from epoch.summary import load_saved, summarize
-from epoch import deaths, timelines, trend
+from epoch import deaths, goals, timelines, trend
 
 REPO = Path(__file__).resolve().parent.parent
 DATA_DIR = REPO / "data"
@@ -54,7 +56,7 @@ def make_window(data_dir=DATA_DIR, pull_on_open=False, client=None):
     from PySide6.QtCharts import QBarCategoryAxis, QBarSeries, QBarSet, QChart, QChartView, QLineSeries, QValueAxis
     from PySide6.QtCore import QObject, QPointF, QRectF, Qt, Signal
     from PySide6.QtGui import QColor, QIcon, QPainter, QPen
-    from PySide6.QtWidgets import (QApplication, QComboBox, QFrame, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
+    from PySide6.QtWidgets import (QApplication, QComboBox, QDoubleSpinBox, QFrame, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
                                    QLineEdit, QMainWindow, QPushButton, QScrollArea, QStyledItemDelegate,
                                    QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
                                    QAbstractItemView)
@@ -232,6 +234,7 @@ def make_window(data_dir=DATA_DIR, pull_on_open=False, client=None):
             self.tabs.addTab(self._matches_tab(), "Matches")
             self.tabs.addTab(self._trend_tab(), "Trend")
             self.tabs.addTab(self._deaths_tab(), "Deaths")
+            self.tabs.addTab(self._goals_tab(), "Goals")
             self.deaths_drawn = None  # the pick the Deaths tab shows; drawn when the tab is open (timelines are slow to read)
             self.tabs.currentChanged.connect(lambda _: self.show_deaths())
             self.setCentralWidget(self.tabs)
@@ -424,6 +427,82 @@ def make_window(data_dir=DATA_DIR, pull_on_open=False, client=None):
             self.deaths_page = scroll
             return scroll
 
+        def _goals_tab(self):
+            """The Goals tab: a champion and role pick, the goals with how many of the last 10 games hit each, a row
+            to add or change a goal, and the suggested starting goal from the biggest gap."""
+            body = QWidget()
+            v = QVBoxLayout(body)
+            v.setContentsMargins(18, 14, 18, 14)
+            picks = QHBoxLayout()
+            picks.addWidget(QLabel("Champion and role"))
+            self.goals_pick = QComboBox()
+            self.goals_pick.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+            self.goals_pick.currentIndexChanged.connect(lambda _: self.show_goals())
+            picks.addWidget(self.goals_pick)
+            picks.addStretch(1)
+            v.addLayout(picks)
+            self.goals_head = QLabel()
+            self.goals_head.setWordWrap(True)
+            self.goals_head.setStyleSheet("color: gray;")
+            v.addWidget(self.goals_head)
+            v.addWidget(self._heading("Your goals"))
+            self.goals_table = QTableWidget(0, 4)
+            self.goals_table.setHorizontalHeaderLabels(["Goal", "Hit", "Last games (newest first)", "Your average"])
+            self.goals_table.verticalHeader().hide()
+            self.goals_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+            self.goals_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+            self.goals_table.setSelectionMode(QAbstractItemView.SingleSelection)
+            hh = self.goals_table.horizontalHeader()
+            for c, width in ((0, 250), (1, 90), (3, 110)):
+                hh.setSectionResizeMode(c, QHeaderView.Fixed)
+                self.goals_table.setColumnWidth(c, width)
+            hh.setSectionResizeMode(2, QHeaderView.Stretch)
+            self.goals_table.verticalHeader().setDefaultSectionSize(32)
+            self.goals_table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            v.addWidget(self.goals_table)
+            self.goals_none = QLabel("No goals yet for this champion and role. Add one below, or use the suggested one.")
+            self.goals_none.setStyleSheet("color: gray;")
+            v.addWidget(self.goals_none)
+            self.goals_lines = QLabel()
+            self.goals_lines.setWordWrap(True)
+            v.addWidget(self.goals_lines)
+            self.goals_remove = QPushButton("Remove the picked goal")
+            self.goals_remove.clicked.connect(self.remove_goal)
+            v.addWidget(self.goals_remove, 0, Qt.AlignLeft)
+            add = QHBoxLayout()
+            add.addWidget(QLabel("Goal"))
+            self.goals_stat = QComboBox()
+            self.goals_stat.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+            self.goals_stat.currentIndexChanged.connect(lambda _: self._goal_stat_changed())
+            add.addWidget(self.goals_stat)
+            self.goals_op = QLabel(">=")
+            add.addWidget(self.goals_op)
+            self.goals_target = QDoubleSpinBox()
+            self.goals_target.setRange(0, 10000)
+            add.addWidget(self.goals_target)
+            self.goals_add = QPushButton("Add goal")
+            self.goals_add.clicked.connect(self.add_goal)
+            add.addWidget(self.goals_add)
+            add.addStretch(1)
+            v.addLayout(add)
+            self.goals_msg = QLabel()
+            self.goals_msg.setWordWrap(True)
+            self.goals_msg.hide()
+            v.addWidget(self.goals_msg)
+            v.addWidget(self._heading("Suggested goal"))
+            self.goals_suggest = QLabel()
+            self.goals_suggest.setWordWrap(True)
+            v.addWidget(self.goals_suggest)
+            self.goals_use = QPushButton("Add the suggested goal")
+            self.goals_use.clicked.connect(self.use_suggestion)
+            v.addWidget(self.goals_use, 0, Qt.AlignLeft)
+            v.addStretch(1)
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.NoFrame)
+            scroll.setWidget(body)
+            return scroll
+
         def set_sample(self, label, mine_n, high_n):
             """The sample-size line under a comparison: gray, or amber with the flag when it is low confidence."""
             label.setStyleSheet(f"color: {'#8a5a00' if low_confidence(mine_n, high_n) else 'gray'};")
@@ -512,6 +591,7 @@ def make_window(data_dir=DATA_DIR, pull_on_open=False, client=None):
                 self.fill_matches()
                 self.fill_trend()
                 self.fill_deaths()
+                self.fill_goals()
                 self.set_status("No player loaded yet. Type a Riot ID and press Load.", warn=True)
                 return
             self.player_changed()
@@ -529,12 +609,14 @@ def make_window(data_dir=DATA_DIR, pull_on_open=False, client=None):
                 self.fill_matches()
                 self.fill_trend()
                 self.fill_deaths()
+                self.fill_goals()
                 self.set_status(f"Nothing saved in {player_dir}. Load the player again.", error=True)
                 return
             self.account, self.rows, champs, self.targets, self.base = self.cache[player_dir]
             self.fill_matches()
             self.fill_trend()
             self.fill_deaths()
+            self.fill_goals()
             self.champ.blockSignals(True)
             self.champ.clear()
             for c in champs:
@@ -745,6 +827,106 @@ def make_window(data_dir=DATA_DIR, pull_on_open=False, client=None):
                 if t["games"]:
                     self.trend_charts[key].setChart(self._trend_chart(key, you, t))
                     self.trend_lines[key].setText(t["sentences"][key])
+
+        # ---- goals tab -------------------------------------------------------
+        def you(self):
+            a = getattr(self, "account", None) or {}
+            return f"{a.get('gameName')}#{a.get('tagLine')}"
+
+        def fill_goals(self):
+            """The champion and role pick for the loaded player, most played first."""
+            self.goals_pick.blockSignals(True)
+            self.goals_pick.clear()
+            for champ, role, n in goals.pairs(self.rows):
+                self.goals_pick.addItem(f"{champ} {role} ({n} game{'' if n == 1 else 's'})", goals.pair_key(champ, role))
+            self.goals_pick.blockSignals(False)
+            self.show_goals()
+
+        def _goal_stat_changed(self):
+            stat = self.goals_stat.currentData()
+            if stat:
+                step = goals.STATS[stat]["step"]
+                self.goals_op.setText(goals.op(stat))
+                self.goals_target.setDecimals(0 if step >= 1 else len(str(step).split(".")[1]))
+                self.goals_target.setSingleStep(step)
+
+        def show_goals(self, message=None, error=False):
+            key = self.goals_pick.currentData()
+            body = [self.goals_table, self.goals_lines, self.goals_remove, self.goals_stat, self.goals_op,
+                    self.goals_target, self.goals_add, self.goals_suggest, self.goals_use]
+            self.goals_msg.setVisible(bool(message))
+            self.goals_msg.setText(message or "")
+            self.goals_msg.setStyleSheet(f"color: {'#b00020' if error else 'gray'};")
+            if key is None:
+                self.goals_view = None
+                self.goals_head.setText(f"{self.you() if self.rows else 'This player'}: no saved games to set goals on.")
+                for w in body + [self.goals_none]:
+                    w.hide()
+                return
+            champ, role = key.split("|")
+            data = goals.load_goals(goals.goals_path(data_dir))
+            g = goals.view(self.rows, self.base_for(champ, role), data, self.you(), champ, role, tl_dir)
+            self.goals_view = g  # what is shown now
+            self.goals_head.setText(goals.caption(self.you(), g))
+            for w in body:
+                w.show()
+            t = self.goals_table
+            t.setRowCount(len(g["progress"]))
+            for i, p in enumerate(g["progress"]):
+                avg = "-" if p["average"] is None else goals.fmt_avg(p["goal"]["stat"], p["average"])
+                for j, text in enumerate((p["text"], f"{p['hits']} of {p['counted']}", goals.marks_text(p["marks"]), avg)):
+                    it = QTableWidgetItem(text)
+                    if j in (1, 3):
+                        it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                    t.setItem(i, j, it)
+            t.setFixedHeight(t.horizontalHeader().height() + 32 * len(g["progress"]) + 4)
+            t.setVisible(bool(g["progress"]))
+            self.goals_none.setVisible(not g["progress"])
+            self.goals_lines.setText(" ".join(goals.progress_line(p) for p in g["progress"]))
+            self.goals_lines.setVisible(bool(g["progress"]))
+            self.goals_remove.setVisible(bool(g["progress"]))
+            current = self.goals_stat.currentData()
+            self.goals_stat.blockSignals(True)
+            self.goals_stat.clear()
+            for stat in goals.role_stats(role):
+                self.goals_stat.addItem(goals.STATS[stat]["label"], stat)
+            self.goals_stat.setCurrentIndex(max(0, self.goals_stat.findData(current)))
+            self.goals_stat.blockSignals(False)
+            self._goal_stat_changed()
+            self.goals_add.setToolTip(f"At most {goals.MAX_GOALS} goals; a goal on a stat that has one replaces it.")
+            self.goals_suggest.setText(g["suggestion_line"])
+            self.goals_use.setVisible(g["suggestion"] is not None)
+            self.goals_use.setEnabled(g["room"])
+            self.goals_use.setToolTip("" if g["room"] else f"Already {goals.MAX_GOALS} goals: remove one first.")
+
+        def _save_goal(self, change):
+            champ, role = self.goals_pick.currentData().split("|")
+            path = goals.goals_path(data_dir)
+            data = goals.load_goals(path)
+            try:
+                change(data, champ, role)
+            except ValueError as e:
+                self.show_goals(str(e), error=True)
+                return
+            goals.save_goals(path, data)
+            self.show_goals()
+
+        def add_goal(self):
+            stat, target = self.goals_stat.currentData(), self.goals_target.value()
+            self._save_goal(lambda data, c, r: goals.add_goal(data, self.you(), c, r, stat, target))
+
+        def use_suggestion(self):
+            s = self.goals_view and self.goals_view["suggestion"]
+            if s:
+                self._save_goal(lambda data, c, r: goals.add_goal(data, self.you(), c, r, s["stat"], s["target"]))
+
+        def remove_goal(self):
+            picked = self.goals_table.selectionModel().selectedRows()
+            if not picked or not self.goals_view:
+                self.show_goals("Pick a goal in the table first.", error=True)
+                return
+            stat = self.goals_view["goals"][picked[0].row()]["stat"]
+            self._save_goal(lambda data, c, r: goals.remove_goal(data, self.you(), c, r, stat))
 
         def _trend_chart(self, key, you, t):
             """One stat: the player's rolling average game by game, and the high-rank average as a flat line."""
