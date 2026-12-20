@@ -25,6 +25,7 @@ def game_row(match, puuid):
         "match_id": match["metadata"]["matchId"],
         "puuid": puuid,
         "created": info.get("gameCreation", 0),
+        "duration": info["gameDuration"],
         "champion": me["championName"],
         "role": me.get("teamPosition") or me.get("individualPosition") or "-",
         "win": me["win"],

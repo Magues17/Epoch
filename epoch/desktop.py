@@ -3,6 +3,8 @@
 Same features as the page (epoch/app.py): Riot ID box and Load, Player and Champion picks, the summary
 line, the stat table with a bar for "You as % of high rank", Biggest gaps, the Master+ fetch button when
 there is no baseline yet, and the minute-by-minute chart (CS, Gold, XP or Vision, picked above it). Slow Riot calls run off the window's thread.
+A second tab, Matches, lists the player's recent games; picking one shows that game next to the high-rank baseline
+for its champion and role.
 """
 import argparse
 import sys
@@ -11,6 +13,7 @@ from pathlib import Path
 
 from epoch.baseline import collect, load_baseline
 from epoch.compare import average, biggest_gaps, compare, gap_sentence, low_confidence, main_role, sample_line
+from epoch.matches import game_lines, game_sample_line, game_title, match_list
 from epoch.players import list_players, load_player
 from epoch.riot_client import RiotClient, RiotError
 from epoch.summary import load_saved, summarize
@@ -45,7 +48,8 @@ def make_window(data_dir=DATA_DIR):
     from PySide6.QtGui import QColor, QIcon, QPainter
     from PySide6.QtWidgets import (QApplication, QComboBox, QFrame, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
                                    QLineEdit, QMainWindow, QPushButton, QScrollArea, QStyledItemDelegate,
-                                   QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QAbstractItemView)
+                                   QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+                                   QAbstractItemView)
     if ICON.exists():
         QApplication.instance().setWindowIcon(QIcon(str(ICON)))
 
@@ -129,20 +133,7 @@ def make_window(data_dir=DATA_DIR):
             self.fetch_btn.clicked.connect(self.fetch_baseline)
             v.addWidget(self.fetch_btn, 0, Qt.AlignLeft)
 
-            self.table = QTableWidget(0, 4)
-            self.table.setHorizontalHeaderLabels(["Stat", "You", "High rank", "You as % of high rank"])
-            self.table.horizontalHeaderItem(3).setToolTip("100% = high-rank level; for deaths, fewer is better")
-            self.table.verticalHeader().hide()
-            self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-            self.table.setSelectionMode(QAbstractItemView.NoSelection)
-            self.table.setItemDelegateForColumn(3, BarDelegate(self.table))
-            hh = self.table.horizontalHeader()
-            for c, width in ((0, 230), (1, 100), (2, 100)):
-                hh.setSectionResizeMode(c, QHeaderView.Fixed)
-                self.table.setColumnWidth(c, width)
-            hh.setSectionResizeMode(3, QHeaderView.Stretch)
-            self.table.verticalHeader().setDefaultSectionSize(32)
-            self.table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            self.table = self._stat_table()
             v.addWidget(self.table)
             self.sample = QLabel()
             self.sample.setWordWrap(True)
@@ -184,8 +175,92 @@ def make_window(data_dir=DATA_DIR):
             scroll.setWidgetResizable(True)
             scroll.setFrameShape(QFrame.NoFrame)
             scroll.setWidget(body)
-            self.setCentralWidget(scroll)
+            self.tabs = QTabWidget()
+            self.tabs.setDocumentMode(True)
+            self.tabs.addTab(scroll, "You vs high rank")
+            self.tabs.addTab(self._matches_tab(), "Matches")
+            self.setCentralWidget(self.tabs)
+            self.game_base = {}  # (champion, role) -> high-rank rows, for games off the champion's main role
             self.refresh_players(select_typed=True)
+
+        def _stat_table(self):
+            """Stat, You, High rank, and the 'You as % of high rank' bar."""
+            t = QTableWidget(0, 4)
+            t.setHorizontalHeaderLabels(["Stat", "You", "High rank", "You as % of high rank"])
+            t.horizontalHeaderItem(3).setToolTip("100% = high-rank level; for deaths, fewer is better")
+            t.verticalHeader().hide()
+            t.setEditTriggers(QAbstractItemView.NoEditTriggers)
+            t.setSelectionMode(QAbstractItemView.NoSelection)
+            t.setItemDelegateForColumn(3, BarDelegate(t))
+            hh = t.horizontalHeader()
+            for c, width in ((0, 230), (1, 100), (2, 100)):
+                hh.setSectionResizeMode(c, QHeaderView.Fixed)
+                t.setColumnWidth(c, width)
+            hh.setSectionResizeMode(3, QHeaderView.Stretch)
+            t.verticalHeader().setDefaultSectionSize(32)
+            t.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            return t
+
+        def _fill_stat_table(self, table, lines):
+            table.setRowCount(len(lines))
+            for i, (stat, you, hr, pct) in enumerate(table_rows(lines)):
+                for j, text in enumerate((stat, you, hr)):
+                    it = QTableWidgetItem(text)
+                    if j:
+                        it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                    table.setItem(i, j, it)
+                bar = QTableWidgetItem()
+                bar.setData(Qt.UserRole, pct)
+                table.setItem(i, 3, bar)
+            table.setFixedHeight(table.horizontalHeader().height() + 32 * len(lines) + 4)
+            table.show()
+
+        def _matches_tab(self):
+            """The Matches tab: the list of recent games, and below it the picked game against high rank."""
+            body = QWidget()
+            v = QVBoxLayout(body)
+            v.setContentsMargins(18, 14, 18, 14)
+            self.matches_head = QLabel()
+            self.matches_head.setWordWrap(True)
+            self.matches_head.setStyleSheet("color: gray;")
+            v.addWidget(self.matches_head)
+            self.match_cols = ["Date", "Champion", "Role", "Result", "KDA", "CS/min", "Length"]
+            self.match_table = QTableWidget(0, len(self.match_cols))
+            self.match_table.setHorizontalHeaderLabels(self.match_cols)
+            self.match_table.verticalHeader().hide()
+            self.match_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+            self.match_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+            self.match_table.setSelectionMode(QAbstractItemView.SingleSelection)
+            self.match_table.verticalHeader().setDefaultSectionSize(26)
+            mh = self.match_table.horizontalHeader()
+            mh.setSectionResizeMode(QHeaderView.ResizeToContents)
+            mh.setSectionResizeMode(1, QHeaderView.Stretch)
+            self.match_table.setMinimumHeight(300)
+            self.match_table.itemSelectionChanged.connect(self.show_game)
+            v.addWidget(self.match_table, 1)
+            self.game_head = self._heading("")
+            v.addWidget(self.game_head)
+            self.game_status = QLabel()
+            self.game_status.setWordWrap(True)
+            v.addWidget(self.game_status)
+            self.game_table = self._stat_table()
+            v.addWidget(self.game_table)
+            self.game_sample = QLabel()
+            self.game_sample.setWordWrap(True)
+            v.addWidget(self.game_sample)
+            self.game_gaps_head = self._heading("Biggest gaps in this game")
+            v.addWidget(self.game_gaps_head)
+            self.game_gaps = QLabel()
+            self.game_gaps.setWordWrap(True)
+            self.game_gaps.setTextFormat(Qt.RichText)
+            v.addWidget(self.game_gaps)
+            v.addStretch(0)
+            self.clear_game()
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.NoFrame)
+            scroll.setWidget(body)
+            return scroll
 
         def set_sample(self, label, mine_n, high_n):
             """The sample-size line under a comparison: gray, or amber with the flag when it is low confidence."""
@@ -237,6 +312,7 @@ def make_window(data_dir=DATA_DIR):
 
             def done(folder):
                 self.cache.clear()
+                self.game_base.clear()
                 self.refresh_players(select=str(folder))
             self.run(f"Loading {riot_id} (about 30 seconds)", lambda: load_player(riot_id, data_dir, log=lambda m: None), done)
 
@@ -256,6 +332,8 @@ def make_window(data_dir=DATA_DIR):
             if not players:
                 self.champ.clear()
                 self.clear_view()
+                self.rows = []
+                self.fill_matches()
                 self.set_status("No player loaded yet. Type a Riot ID and press Load.", warn=True)
                 return
             self.player_changed()
@@ -269,9 +347,12 @@ def make_window(data_dir=DATA_DIR):
                     self.cache[player_dir] = load(player_dir, base_dir)
             except FileNotFoundError:
                 self.clear_view()
+                self.rows = []
+                self.fill_matches()
                 self.set_status(f"Nothing saved in {player_dir}. Load the player again.", error=True)
                 return
             self.account, self.rows, champs, self.targets, self.base = self.cache[player_dir]
+            self.fill_matches()
             self.champ.blockSignals(True)
             self.champ.clear()
             for c in champs:
@@ -315,18 +396,7 @@ def make_window(data_dir=DATA_DIR):
                 return
 
             lines = compare(mine, high)
-            self.table.setRowCount(len(lines))
-            for i, (stat, you, hr, pct) in enumerate(table_rows(lines)):
-                for j, text in enumerate((stat, you, hr)):
-                    it = QTableWidgetItem(text)
-                    if j:
-                        it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                    self.table.setItem(i, j, it)
-                bar = QTableWidgetItem()
-                bar.setData(Qt.UserRole, pct)
-                self.table.setItem(i, 3, bar)
-            self.table.setFixedHeight(self.table.horizontalHeader().height() + 32 * len(lines) + 4)
-            self.table.show()
+            self._fill_stat_table(self.table, lines)
             self.set_sample(self.sample, len(self.mine_rows), len(self.base_rows))
 
             gaps = biggest_gaps(lines)
@@ -393,12 +463,76 @@ def make_window(data_dir=DATA_DIR):
             self.cs_line.show()
             self.set_sample(self.cs_sample, len(mine_curves), len(high_curves))  # games with minute-by-minute data
 
+        # ---- matches tab -----------------------------------------------------
+        def fill_matches(self):
+            """One row per recent game of the loaded player (newest first, remakes left out)."""
+            self.match_table.blockSignals(True)
+            self.match_table.clearSelection()
+            lines = match_list(self.rows)
+            self.match_table.setRowCount(len(lines))
+            for i, line in enumerate(lines):
+                for j, col in enumerate(self.match_cols):
+                    it = QTableWidgetItem(line[col])
+                    if col in ("KDA", "CS/min", "Length"):
+                        it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                    if col == "Result":
+                        it.setForeground(QColor("#1f7a1f" if line[col] == "Win" else "#b00020"))
+                    self.match_table.setItem(i, j, it)
+            self.match_table.blockSignals(False)
+            if self.rows:
+                a = self.account
+                self.matches_head.setText(f"{a.get('gameName')}#{a.get('tagLine')}: last {len(lines)} games, newest "
+                                          f"first. Remakes left out. Pick a game to see it next to high rank.")
+            else:
+                self.matches_head.setText("No games loaded for this player.")
+            self.clear_game()
+
+        def clear_game(self):
+            for w in (self.game_head, self.game_status, self.game_table, self.game_sample, self.game_gaps_head,
+                      self.game_gaps):
+                w.hide()
+
+        def base_for(self, champ, role):
+            """High-rank rows for this champion and role: the loaded ones on the main role, else read once."""
+            if self.targets.get(champ) == role:
+                return self.base.get(champ, [])
+            if (champ, role) not in self.game_base:
+                self.game_base[(champ, role)] = load_baseline(base_dir, {champ: role})[champ]
+            return self.game_base[(champ, role)]
+
+        def show_game(self):
+            picked = self.match_table.selectionModel().selectedRows()
+            self.clear_game()
+            if not picked:
+                return
+            row = self.rows[picked[0].row()]
+            champ, role = row["champion"], row["role"]
+            self.game_head.setText(game_title(row))
+            self.game_head.show()
+            base_rows = self.base_for(champ, role)
+            lines = game_lines(row, base_rows)
+            if lines is None:
+                self.game_status.setText(f"No high-rank games saved yet for {champ} {role}.")
+                self.game_status.setStyleSheet("color: #8a5a00;")
+                self.game_status.show()
+                return
+            self._fill_stat_table(self.game_table, lines)
+            self.game_sample.setStyleSheet(f"color: {'#8a5a00' if len(base_rows) < 10 else 'gray'};")
+            self.game_sample.setText(game_sample_line(len(base_rows)))
+            self.game_sample.show()
+            gaps = biggest_gaps(lines)
+            self.game_gaps.setText("At or above the high-rank average on every stat in this game." if not gaps else
+                                   "".join(f"<p style='margin:4px 0'>&bull; {gap_sentence(l, champ)}</p>" for l in gaps))
+            self.game_gaps_head.show()
+            self.game_gaps.show()
+
         def fetch_baseline(self):
             champ = self.champ.currentData()
             role = self.targets[champ]
 
             def done(_):
                 self.cache.pop(self.player.currentData(), None)
+                self.game_base.clear()
                 self.player_changed()
             self.run(f"Looking through NA Master+ games for {champ} {role}",
                      lambda: collect({champ: role}, base_dir, max_minutes=10, log=lambda m: None), done)

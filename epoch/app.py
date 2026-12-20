@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # streamlit run
 
 from epoch.baseline import collect, load_baseline
 from epoch.compare import average, biggest_gaps, compare, gap_sentence, low_confidence, main_role, sample_line
+from epoch.matches import game_lines, game_sample_line, game_title, match_list
 from epoch.players import list_players, load_player
 from epoch.riot_client import RiotClient, RiotError
 from epoch.summary import load_saved, summarize
@@ -27,6 +28,12 @@ def load(player_dir):
     rows, avgs = summarize(matches, account["puuid"])  # remakes already left out
     targets = {c["champion"]: main_role(rows, c["champion"]) for c in avgs}
     return account, rows, [c["champion"] for c in avgs], targets, load_baseline(BASE_DIR, targets)
+
+
+@st.cache_data
+def base_for(champ, role):
+    """High-rank rows for a champion and role that is not the champion's main role (one game off-role)."""
+    return load_baseline(BASE_DIR, {champ: role})[champ]
 
 
 def sample_caption(mine_n, high_n):
@@ -67,6 +74,45 @@ if not champs:
     st.warning("No games to compare for this player (remakes are left out).")
     st.stop()
 
+FMT = {"kda": "{:.2f}", "deaths": "{:.1f}", "cs_min": "{:.1f}", "gold_min": "{:.0f}", "vision_min": "{:.2f}",
+       "dmg_share": "{:.0%}", "kp": "{:.0%}", "win_rate": "{:.0%}"}
+BAR = {"You as % of high rank": st.column_config.ProgressColumn(
+    help="100% = high-rank level; for deaths, fewer is better", format="%d%%", min_value=0, max_value=200)}
+
+
+def stat_table(lines):
+    st.dataframe(
+        [{"Stat": l["label"], "You": FMT[l["key"]].format(l["you"]), "High rank": FMT[l["key"]].format(l["high_rank"]),
+          "You as % of high rank": round(max(0.0, 1 + l["gap"]) * 100)} for l in lines],
+        hide_index=True, width="stretch", column_config=BAR)
+
+
+def matches_section():
+    """Matches: one row per recent game; the picked row next to the high-rank baseline for its champion and role."""
+    st.subheader("Matches")
+    st.caption(f"{account.get('gameName')}#{account.get('tagLine')}: last {len(rows)} games, newest first. "
+               "Remakes left out. Pick a game to see it next to high rank.")
+    picked = st.dataframe(match_list(rows), hide_index=True, width="stretch", key="matches",
+                          on_select="rerun", selection_mode="single-row").selection.rows
+    if not picked:
+        return
+    row = rows[picked[0]]
+    g_champ, g_role = row["champion"], row["role"]
+    st.markdown(f"**{game_title(row)}**")
+    g_base = base.get(g_champ, []) if targets.get(g_champ) == g_role else base_for(g_champ, g_role)
+    g_lines = game_lines(row, g_base)
+    if g_lines is None:
+        st.warning(f"No high-rank games saved yet for {g_champ} {g_role}.")
+        return
+    stat_table(g_lines)
+    line = game_sample_line(len(g_base))
+    st.caption(f":orange[{line}]" if len(g_base) < 10 else line)
+    gaps = biggest_gaps(g_lines)
+    if not gaps:
+        st.write("At or above the high-rank average on every stat in this game.")
+    for l in gaps:
+        st.markdown(f"- {gap_sentence(l, g_champ)}")
+
 games = {c: sum(r["champion"] == c for r in rows) for c in champs}
 champ = st.selectbox("Champion", champs, index=0, format_func=lambda c: f"{c} ({games[c]} games)")
 role = targets[champ]
@@ -86,18 +132,11 @@ if not high:
             st.rerun()
         except RiotError as e:
             st.error(str(e))
+    matches_section()
     st.stop()
 
 lines = compare(mine, high)
-fmt = {"kda": "{:.2f}", "deaths": "{:.1f}", "cs_min": "{:.1f}", "gold_min": "{:.0f}", "vision_min": "{:.2f}",
-       "dmg_share": "{:.0%}", "kp": "{:.0%}", "win_rate": "{:.0%}"}
-st.dataframe(
-    [{"Stat": l["label"], "You": fmt[l["key"]].format(l["you"]), "High rank": fmt[l["key"]].format(l["high_rank"]),
-      "You as % of high rank": round(max(0.0, 1 + l["gap"]) * 100)} for l in lines],
-    hide_index=True, width="stretch",
-    column_config={"You as % of high rank": st.column_config.ProgressColumn(
-        help="100% = high-rank level; for deaths, fewer is better", format="%d%%", min_value=0, max_value=200)},
-)
+stat_table(lines)
 sample_caption(len(mine_rows), len(base_rows))
 
 st.subheader("Biggest gaps")
@@ -128,3 +167,5 @@ st.line_chart({"Minute": list(range(len(mine_curve))), you: mine_curve, "High ra
               x="Minute", y=[you, "High rank"], color=["#e8731a", "#1f5fbf"], x_label="Minute", y_label=info["axis"])
 st.write(timelines.gap_sentence(mine_curve, high_curve, metric=metric))
 sample_caption(len(mine_curves), len(high_curves))  # games with minute-by-minute data
+
+matches_section()
