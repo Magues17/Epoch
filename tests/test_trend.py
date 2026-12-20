@@ -299,7 +299,7 @@ class PageTrendTest(unittest.TestCase):
         caps = [c.value for c in at.caption]
         self.assertTrue(any(c.startswith("Me#NA1: 7 saved games on Malzahar, MIDDLE, oldest to newest.") for c in caps))
         self.assertIn(CLOSING, [m.value for m in at.markdown])
-        self.assertFalse(any("Zyra" in c for c in caps))
+        self.assertFalse(any("Zyra" in c for c in caps if "timelines" not in c))  # the Deaths section has its own picks
         at = self.run_page(trend_role="UTILITY")
         self.assertIn(":orange[No high-rank games saved yet for Zyra UTILITY: there is no high-rank line.]",
                       [c.value for c in at.caption])

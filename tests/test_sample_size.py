@@ -116,11 +116,11 @@ class PageSampleTest(unittest.TestCase):
 
     def test_every_comparison_shows_its_sample_and_the_flag(self):
         caps = self.captions(mine=3, high=12)
-        self.assertEqual(caps.count(f":orange[{FLAG_MINE}]"), 4)  # stat table, Biggest gaps, CS chart, Trend
+        self.assertEqual(caps.count(f":orange[{FLAG_MINE}]"), 5)  # stat table, Biggest gaps, CS chart, Trend, Deaths
 
     def test_no_flag_with_10_games_on_both_sides(self):
         caps = self.captions(mine=10, high=12)
-        self.assertEqual(caps.count("you: 10 games, high rank: 12 games"), 4)  # the Trend section shows it too
+        self.assertEqual(caps.count("you: 10 games, high rank: 12 games"), 5)  # the Trend and Deaths sections show it too
         self.assertFalse(any("Low confidence" in c for c in caps))
 
 
