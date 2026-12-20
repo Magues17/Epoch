@@ -22,9 +22,9 @@ High-rank baseline: `python -m epoch baseline --player KONNOR#1983` saves NA Mas
 
 Under every comparison (the stat table, Biggest gaps, the CS chart) the window and the page write the sample size, "you: N games, high rank: M games", and flag it "Low confidence" when either side is under 10 games. For the CS chart the count is the games that have minute-by-minute data.
 
-Under the stats the page draws average CS at each minute (0 to 30), you vs high rank on the same champion and role, from Match-V5 timelines saved under `data/timelines/` (gitignored; fetched once per match).
+Under the stats the page draws one minute-by-minute chart (0 to 30), you vs high rank on the same champion and role, from Match-V5 timelines saved under `data/timelines/` (gitignored; fetched once per match). A selector above it picks the view: CS, Gold (total gold earned), XP, or Vision. Timelines carry no vision score, so the Vision view counts what goes into it: wards placed (trinkets, sight and control wards) plus enemy wards cleared.
 
-Desktop app (Windows, PySide6, started the way ARC is): one time, `python -m venv .venv` and `.venv\Scripts\python -m pip install PySide6`, then `powershell -ExecutionPolicy Bypass -File scripts\make_shortcut.ps1` puts an "Epoch" shortcut on the desktop that runs `.venv\Scripts\pythonw.exe -m epoch.desktop`: a window with the same Riot ID box, Player and Champion picks, stat table, Biggest gaps and CS chart as the page, no console. From a terminal: `.venv\Scripts\python -m epoch.desktop`.
+Desktop app (Windows, PySide6, started the way ARC is): one time, `python -m venv .venv` and `.venv\Scripts\python -m pip install PySide6`, then `powershell -ExecutionPolicy Bypass -File scripts\make_shortcut.ps1` puts an "Epoch" shortcut on the desktop that runs `.venv\Scripts\pythonw.exe -m epoch.desktop`: a window with the same Riot ID box, Player and Champion picks, stat table, Biggest gaps and minute-by-minute chart as the page, no console. From a terminal: `.venv\Scripts\python -m epoch.desktop`.
 
 The web page still works: `python -m epoch app`, or `make_shortcut.ps1 -Web` for the old shortcut that starts it in the background on http://127.0.0.1:8501 with no console window (log in `data/app.log`) and opens the browser. Icon: `assets/epoch.ico` (redraw with `python scripts/make_icon.py`).
 

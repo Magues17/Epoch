@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from epoch.riot_client import RiotError
-from epoch.timelines import average_curve, cs_by_minute, curves_for, fetch_timelines, gap_sentence
+from epoch.timelines import METRICS, average_curve, cs_by_minute, curves_for, fetch_timelines, gap_sentence, stat_by_minute
 
 
 def frame(ts, per_pid):
@@ -49,6 +49,67 @@ class CsByMinuteTest(unittest.TestCase):
 
     def test_player_not_in_game(self):
         self.assertEqual(cs_by_minute(fake_timeline(), "nobody"), [])
+
+
+def rich_timeline():
+    """fake_timeline with gold, XP and ward events for "me" (participant 2)."""
+    tl = fake_timeline()
+    gold = [500, 700, 1100, 1500, 1700]
+    xp = [0, 120, 400, 800, 950]
+    for f, g, x in zip(tl["info"]["frames"], gold, xp):
+        f["participantFrames"]["2"].update(totalGold=g, xp=x)
+        f["participantFrames"]["1"].update(totalGold=g - 100, xp=x // 2)
+    events = [
+        {"type": "WARD_PLACED", "creatorId": 2, "timestamp": 45_000, "wardType": "YELLOW_TRINKET"},
+        {"type": "WARD_PLACED", "creatorId": 2, "timestamp": 50_000, "wardType": "UNDEFINED"},  # a trap: not a ward
+        {"type": "WARD_PLACED", "creatorId": 1, "timestamp": 70_000, "wardType": "SIGHT_WARD"},  # someone else's
+        {"type": "WARD_KILL", "killerId": 2, "timestamp": 100_000, "wardType": "SIGHT_WARD"},
+        {"type": "WARD_PLACED", "creatorId": 2, "timestamp": 150_000, "wardType": "CONTROL_WARD"},
+        {"type": "WARD_PLACED", "creatorId": 2, "timestamp": 200_000, "wardType": "SIGHT_WARD"},  # after minute 3
+    ]
+    frames = tl["info"]["frames"]
+    for e in events:  # each event in the frame after it, as Riot sends them
+        frames[min(e["timestamp"] // 60_000 + 1, len(frames) - 1)].setdefault("events", []).append(e)
+    return tl
+
+
+class OtherMetricsTest(unittest.TestCase):
+    def test_gold_and_xp_each_minute(self):
+        self.assertEqual(stat_by_minute(rich_timeline(), "me", "gold"), [500, 700, 1100, 1500])
+        self.assertEqual(stat_by_minute(rich_timeline(), "me", "xp"), [0, 120, 400, 800])
+        self.assertEqual(stat_by_minute(rich_timeline(), "other", "xp"), [0, 60, 200, 400])
+
+    def test_vision_counts_wards_placed_and_cleared_so_far(self):
+        # minute 1: the trinket (the trap is left out); minute 2: + the ward cleared; minute 3: + the control ward
+        self.assertEqual(stat_by_minute(rich_timeline(), "me", "vision"), [0, 1, 2, 3])
+        self.assertEqual(stat_by_minute(rich_timeline(), "other", "vision"), [0, 0, 1, 1])
+
+    def test_cs_unchanged(self):
+        self.assertEqual(stat_by_minute(rich_timeline(), "me"), cs_by_minute(rich_timeline(), "me"))
+
+    def test_unknown_metric(self):
+        with self.assertRaises(ValueError):
+            stat_by_minute(rich_timeline(), "me", "damage")
+
+    def test_curves_for_a_metric(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "NA1_1.json").write_text(json.dumps(rich_timeline()), encoding="utf-8")
+            rows = [{"match_id": "NA1_1", "puuid": "me"}]
+            self.assertEqual(curves_for(rows, d, "gold"), [[500, 700, 1100, 1500]])
+            self.assertEqual(curves_for(rows, d, "vision"), [[0, 1, 2, 3]])
+
+    def test_selector_views(self):
+        self.assertEqual([m["name"] for m in METRICS.values()], ["CS", "Gold", "XP", "Vision"])
+
+    def test_sentence_in_the_metric_unit(self):
+        high = [m * 100.0 for m in range(31)]
+        mine = [m * 50.0 for m in range(31)]  # gap = 50 * m gold
+        self.assertEqual(gap_sentence(mine, high, metric="gold"),
+                         "You first fall more than 500 gold behind at minute 11; you are 500 behind at 10, "
+                         "750 behind at 15 and 1000 behind at 20 minutes.")
+        self.assertTrue(gap_sentence(mine, high, metric="xp").startswith("You first fall more than 500 XP behind"))
+        self.assertTrue(gap_sentence([0] * 31, [m / 2 for m in range(31)], metric="vision")
+                        .startswith("You first fall more than 3 wards behind at minute 7"))
 
 
 class CurveTest(unittest.TestCase):

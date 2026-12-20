@@ -37,6 +37,8 @@ class WindowTest(unittest.TestCase):
             self.assertEqual(w.riot_id.text(), "KONNOR#1983")
             self.assertEqual(w.status.text(), "No player loaded yet. Type a Riot ID and press Load.")
             self.assertEqual(w.player.count(), 0)
+            self.assertEqual([w.view_pick.itemText(i) for i in range(w.view_pick.count())], ["CS", "Gold", "XP", "Vision"])
+            self.assertTrue(w.view_pick.isHidden())  # shown with the chart, once there is a champion to show
             w.close()
         app.processEvents()
 

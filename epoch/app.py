@@ -108,7 +108,11 @@ for l in gaps:
     st.markdown(f"- {gap_sentence(l, champ)}")
 sample_caption(len(mine_rows), len(base_rows))
 
-st.subheader("CS minute by minute")
+heading = st.empty()  # filled once the view is picked, so the heading stays above the selector
+metric = st.radio("Minute by minute", list(timelines.METRICS), horizontal=True, label_visibility="collapsed",
+                  format_func=lambda k: timelines.METRICS[k]["name"])  # which view the one chart shows
+info = timelines.METRICS[metric]
+heading.subheader(f"{info['name']} minute by minute")
 missing = [r["match_id"] for r in mine_rows + base_rows if not (TL_DIR / f"{r['match_id']}.json").exists()]
 if missing:
     try:
@@ -116,10 +120,11 @@ if missing:
             timelines.fetch_timelines(missing, TL_DIR, RiotClient(), log=lambda m: None)
     except RiotError as e:
         st.error(str(e))
-mine_curves, high_curves = timelines.curves_for(mine_rows, TL_DIR), timelines.curves_for(base_rows, TL_DIR)
+mine_curves = timelines.curves_for(mine_rows, TL_DIR, metric)
+high_curves = timelines.curves_for(base_rows, TL_DIR, metric)
 mine_curve, high_curve = timelines.average_curve(mine_curves), timelines.average_curve(high_curves)
 you = f"{account.get('gameName')}#{account.get('tagLine')}"
 st.line_chart({"Minute": list(range(len(mine_curve))), you: mine_curve, "High rank": high_curve},
-              x="Minute", y=[you, "High rank"], color=["#e8731a", "#1f5fbf"], x_label="Minute", y_label="CS (average)")
-st.write(timelines.gap_sentence(mine_curve, high_curve))
+              x="Minute", y=[you, "High rank"], color=["#e8731a", "#1f5fbf"], x_label="Minute", y_label=info["axis"])
+st.write(timelines.gap_sentence(mine_curve, high_curve, metric=metric))
 sample_caption(len(mine_curves), len(high_curves))  # games with minute-by-minute data

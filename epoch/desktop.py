@@ -2,7 +2,7 @@
 
 Same features as the page (epoch/app.py): Riot ID box and Load, Player and Champion picks, the summary
 line, the stat table with a bar for "You as % of high rank", Biggest gaps, the Master+ fetch button when
-there is no baseline yet, and CS minute by minute. Slow Riot calls run off the window's thread.
+there is no baseline yet, and the minute-by-minute chart (CS, Gold, XP or Vision, picked above it). Slow Riot calls run off the window's thread.
 """
 import argparse
 import sys
@@ -160,6 +160,14 @@ def make_window(data_dir=DATA_DIR):
 
             self.cs_head = self._heading("CS minute by minute")
             v.addWidget(self.cs_head)
+            self.view_pick = QComboBox()  # which minute-by-minute view the one chart shows
+            for key, m in timelines.METRICS.items():
+                self.view_pick.addItem(m["name"], key)
+            self.view_pick.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+            self.view_pick.currentIndexChanged.connect(
+                lambda _: self.champ.currentData() is not None and self.cs_head.isVisible()
+                and self.show_cs(self.champ.currentData()))
+            v.addWidget(self.view_pick)
             self.chart = QChartView()
             self.chart.setRenderHint(QPainter.Antialiasing)
             self.chart.setMinimumHeight(320)
@@ -282,7 +290,7 @@ def make_window(data_dir=DATA_DIR):
             self.fetch_btn.hide()
             self.table.setRowCount(0)
             self.table.hide()
-            for w in (self.sample, self.gaps_head, self.gaps, self.gaps_sample, self.cs_head, self.chart,
+            for w in (self.sample, self.gaps_head, self.gaps, self.gaps_sample, self.cs_head, self.view_pick, self.chart,
                       self.cs_line, self.cs_sample):
                 w.hide()
 
@@ -326,7 +334,7 @@ def make_window(data_dir=DATA_DIR):
                     "".join(f"<p style='margin:4px 0'>&bull; {gap_sentence(l, champ)}</p>" for l in gaps))
             self.gaps.setText(text)
             self.set_sample(self.gaps_sample, len(self.mine_rows), len(self.base_rows))
-            for w in (self.gaps_head, self.gaps, self.cs_head):
+            for w in (self.gaps_head, self.gaps, self.cs_head, self.view_pick):
                 w.show()
             self.show_cs(champ)
 
@@ -341,8 +349,11 @@ def make_window(data_dir=DATA_DIR):
                          lambda: timelines.fetch_timelines(missing, tl_dir, RiotClient(), log=lambda m: None),
                          lambda _: self.champ.currentData() == champ and self.show_cs(champ))
                 return
-            mine_curves = timelines.curves_for(self.mine_rows, tl_dir)
-            high_curves = timelines.curves_for(self.base_rows, tl_dir)
+            metric = self.view_pick.currentData()
+            info = timelines.METRICS[metric]
+            self.cs_head.setText(f"{info['name']} minute by minute")
+            mine_curves = timelines.curves_for(self.mine_rows, tl_dir, metric)
+            high_curves = timelines.curves_for(self.base_rows, tl_dir, metric)
             mine, high = timelines.average_curve(mine_curves), timelines.average_curve(high_curves)
             a = self.account
             chart = QChart()
@@ -366,7 +377,7 @@ def make_window(data_dir=DATA_DIR):
             x.setTitleText("Minute")
             x.setRange(0, max(len(mine), len(high), 2) - 1)
             x.setLabelFormat("%d")
-            y.setTitleText("CS (average)")
+            y.setTitleText(info["axis"])
             y.setRange(0, max(top, 1) * 1.05)
             y.setLabelFormat("%d")
             y.applyNiceNumbers()
@@ -378,7 +389,7 @@ def make_window(data_dir=DATA_DIR):
             chart.legend().setAlignment(Qt.AlignBottom)
             self.chart.setChart(chart)
             self.chart.show()
-            self.cs_line.setText(timelines.gap_sentence(mine, high))
+            self.cs_line.setText(timelines.gap_sentence(mine, high, metric=metric))
             self.cs_line.show()
             self.set_sample(self.cs_sample, len(mine_curves), len(high_curves))  # games with minute-by-minute data
 
