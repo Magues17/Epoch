@@ -183,7 +183,7 @@ class WindowGoalsTest(unittest.TestCase):
     def test_goals_tab_pick_and_suggestion(self):
         w = self.window()
         self.assertEqual([w.tabs.tabText(i) for i in range(w.tabs.count())],
-                         ["You vs high rank", "Matches", "Trend", "Deaths", "Goals"])
+                         ["You vs high rank", "Matches", "Trend", "Deaths", "Goals", "Build"])
         self.assertEqual([w.goals_pick.itemText(i) for i in range(w.goals_pick.count())],
                          ["Malzahar MIDDLE (7 games)", "Zyra UTILITY (2 games)"])
         self.assertTrue(w.goals_table.isHidden())
@@ -242,7 +242,7 @@ class PageGoalsTest(unittest.TestCase):
 
     def test_goals_section_suggests_adds_and_removes(self):
         at = self.page()
-        self.assertEqual([h.value for h in at.subheader][-1], "Goals")
+        self.assertEqual([h.value for h in at.subheader][-2:], ["Goals", "Build"])
         self.assertEqual(at.selectbox(key="goals_pick").options, ["Malzahar MIDDLE (7 games)", "Zyra UTILITY (2 games)"])
         self.assertIn("No goals yet for this champion and role. Add one below, or use the suggested one.",
                       [m.value for m in at.markdown])

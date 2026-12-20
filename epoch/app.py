@@ -15,7 +15,7 @@ from epoch.matches import game_lines, game_sample_line, game_title, match_list
 from epoch.players import file_log, list_players, load_player, pulled_line
 from epoch.riot_client import RiotClient, RiotError
 from epoch.summary import load_saved, summarize
-from epoch import deaths, goals, timelines, trend
+from epoch import builds, deaths, goals, timelines, trend
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--data-dir", type=Path, default=Path(__file__).resolve().parent.parent / "data")
@@ -265,6 +265,42 @@ def goals_section():
                   args=(lambda d: goals.add_goal(d, you, champ_g, role_g, s["stat"], s["target"]),))
 
 
+def build_section():
+    """Build: for one champion and role, the first three completed items with the minute each was finished and the
+    skill max order, you next to high rank on the same champion and role. From saved timelines only; item names
+    from Riot's Data Dragon, fetched once into data/ddragon/."""
+    st.subheader("Build")
+    found = goals.pairs(rows)
+    if not found:
+        st.caption("No games to show for this player.")
+        return
+    names = {goals.pair_key(c, r): f"{c} {r} ({n} game{'' if n == 1 else 's'})" for c, r, n in found}
+    key = st.selectbox("Champion and role", list(names), key="build_pick", format_func=names.get)
+    champ_b, role_b = key.split("|")
+    items = builds.load_items(DATA_DIR)
+    if items is None:
+        st.caption("Item names and which items count as completed come from Riot's Data Dragon. They are fetched once "
+                   "and kept in data/ddragon/.")
+        if st.button("Get item names from Riot Data Dragon (once)", key="build_fetch"):
+            try:
+                with st.spinner("Fetching item names from Riot Data Dragon"):
+                    builds.fetch_items(DATA_DIR)
+                st.rerun()
+            except OSError as e:
+                st.error(f"Data Dragon did not answer: {e}")
+        return
+    pair_base = lambda c, r: base.get(c, []) if targets.get(c) == r else base_for(c, r)
+    v = builds.view(rows, pair_base(champ_b, role_b), TL_DIR, items, champ_b, role_b)
+    st.caption(builds.caption(f"{account.get('gameName')}#{account.get('tagLine')}", v))
+    if not v["mine_n"]:
+        return
+    if v["high_n"]:
+        sample_caption(v["mine_n"], v["high_n"])
+    st.table({c: [row[i] for row in builds.table(v, items)] for i, c in enumerate([" ", "You", "High rank"])})
+    for line in v["sentences"]:
+        st.write(line)
+
+
 games = {c: sum(r["champion"] == c for r in rows) for c in champs}
 champ = st.selectbox("Champion", champs, index=0, format_func=lambda c: f"{c} ({games[c]} games)")
 role = targets[champ]
@@ -288,6 +324,7 @@ if not high:
     trend_section()
     deaths_section()
     goals_section()
+    build_section()
     st.stop()
 
 lines = compare(mine, high, role)  # the stat set of this role: support, or laner and jungle
@@ -328,3 +365,4 @@ matches_section()
 trend_section()
 deaths_section()
 goals_section()
+build_section()

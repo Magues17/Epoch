@@ -197,7 +197,7 @@ class PageDeathsTest(unittest.TestCase):
 
     def test_deaths_section_with_all_games(self):
         at = self.run_page()
-        self.assertEqual([h.value for h in at.subheader][-2:], ["Deaths", "Goals"])
+        self.assertEqual([h.value for h in at.subheader][-3:], ["Deaths", "Goals", "Build"])
         self.assertEqual(at.selectbox(key="deaths_champ").options, ["All champions", "Malzahar (7 games)", "Zyra (2 games)"])
         caps = [c.value for c in at.caption]
         self.assertTrue(any(c.startswith("Me#NA1: 26 deaths in 8 games on all champions, all roles") for c in caps))

@@ -10,7 +10,9 @@ for its champion and role. A third tab, Trend, draws the rolling average of the 
 with the high-rank average as a flat line, for all games or one champion and role. A fourth tab, Deaths, plots
 where on a plain outline of Summoner's Rift the player died, and his deaths a game by minute bucket against high rank.
 A fifth tab, Goals, keeps up to 3 targets per champion and role (data/goals.json), counts how many of the last 10
-games on it hit each one, and suggests a starting target from the biggest current gap.
+games on it hit each one, and suggests a starting target from the biggest current gap. A sixth tab, Build, shows for
+one champion and role the player's most common first three completed items, when he finished each, and his usual skill
+max order, against high rank (item names from Riot's Data Dragon, fetched once into data/ddragon/).
 """
 import argparse
 import sys
@@ -24,7 +26,7 @@ from epoch.matches import game_lines, game_sample_line, game_title, match_list
 from epoch.players import file_log, list_players, load_player, pulled_line
 from epoch.riot_client import RiotClient, RiotError
 from epoch.summary import load_saved, summarize
-from epoch import deaths, goals, timelines, trend
+from epoch import builds, deaths, goals, timelines, trend
 
 REPO = Path(__file__).resolve().parent.parent
 DATA_DIR = REPO / "data"
@@ -235,8 +237,10 @@ def make_window(data_dir=DATA_DIR, pull_on_open=False, client=None):
             self.tabs.addTab(self._trend_tab(), "Trend")
             self.tabs.addTab(self._deaths_tab(), "Deaths")
             self.tabs.addTab(self._goals_tab(), "Goals")
+            self.tabs.addTab(self._build_tab(), "Build")
             self.deaths_drawn = None  # the pick the Deaths tab shows; drawn when the tab is open (timelines are slow to read)
-            self.tabs.currentChanged.connect(lambda _: self.show_deaths())
+            self.builds_drawn = None  # the same for the Build tab
+            self.tabs.currentChanged.connect(lambda _: (self.show_deaths(), self.show_builds()))
             self.setCentralWidget(self.tabs)
             self.game_base = {}  # (champion, role) -> high-rank rows, for games off the champion's main role
             self.opening = True  # the first draw starts no fetch of its own: the pull goes first and draws again
@@ -503,6 +507,57 @@ def make_window(data_dir=DATA_DIR, pull_on_open=False, client=None):
             scroll.setWidget(body)
             return scroll
 
+        def _build_tab(self):
+            """The Build tab: a champion and role pick, then the first three completed items with the minute each was
+            finished and the skill max order, you next to high rank, with sentences under the table."""
+            body = QWidget()
+            v = QVBoxLayout(body)
+            v.setContentsMargins(18, 14, 18, 14)
+            picks = QHBoxLayout()
+            picks.addWidget(QLabel("Champion and role"))
+            self.build_pick = QComboBox()
+            self.build_pick.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+            self.build_pick.currentIndexChanged.connect(lambda _: self.show_builds())
+            picks.addWidget(self.build_pick)
+            picks.addStretch(1)
+            v.addLayout(picks)
+            self.build_head = QLabel()
+            self.build_head.setWordWrap(True)
+            self.build_head.setStyleSheet("color: gray;")
+            v.addWidget(self.build_head)
+            self.build_sample = QLabel()
+            self.build_sample.setWordWrap(True)
+            v.addWidget(self.build_sample)
+            self.build_fetch = QPushButton("Get item names from Riot Data Dragon (once)")
+            self.build_fetch.clicked.connect(self.fetch_items)
+            v.addWidget(self.build_fetch, 0, Qt.AlignLeft)
+            self.build_table_head = self._heading("Items and skills")
+            v.addWidget(self.build_table_head)
+            self.build_table = QTableWidget(0, 3)
+            self.build_table.setHorizontalHeaderLabels(["", "You", "High rank"])
+            self.build_table.verticalHeader().hide()
+            self.build_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+            self.build_table.setSelectionMode(QAbstractItemView.NoSelection)
+            hh = self.build_table.horizontalHeader()
+            hh.setSectionResizeMode(0, QHeaderView.Fixed)
+            self.build_table.setColumnWidth(0, 130)
+            hh.setSectionResizeMode(1, QHeaderView.Stretch)
+            hh.setSectionResizeMode(2, QHeaderView.Stretch)
+            self.build_table.verticalHeader().setDefaultSectionSize(32)
+            self.build_table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            self.build_table.setFixedHeight(32 * 5 + 6)
+            v.addWidget(self.build_table)
+            self.build_lines = QLabel()
+            self.build_lines.setWordWrap(True)
+            v.addWidget(self.build_lines)
+            v.addStretch(1)
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.NoFrame)
+            scroll.setWidget(body)
+            self.build_page = scroll
+            return scroll
+
         def set_sample(self, label, mine_n, high_n):
             """The sample-size line under a comparison: gray, or amber with the flag when it is low confidence."""
             label.setStyleSheet(f"color: {'#8a5a00' if low_confidence(mine_n, high_n) else 'gray'};")
@@ -592,6 +647,7 @@ def make_window(data_dir=DATA_DIR, pull_on_open=False, client=None):
                 self.fill_trend()
                 self.fill_deaths()
                 self.fill_goals()
+                self.fill_builds()
                 self.set_status("No player loaded yet. Type a Riot ID and press Load.", warn=True)
                 return
             self.player_changed()
@@ -610,6 +666,7 @@ def make_window(data_dir=DATA_DIR, pull_on_open=False, client=None):
                 self.fill_trend()
                 self.fill_deaths()
                 self.fill_goals()
+                self.fill_builds()
                 self.set_status(f"Nothing saved in {player_dir}. Load the player again.", error=True)
                 return
             self.account, self.rows, champs, self.targets, self.base = self.cache[player_dir]
@@ -617,6 +674,7 @@ def make_window(data_dir=DATA_DIR, pull_on_open=False, client=None):
             self.fill_trend()
             self.fill_deaths()
             self.fill_goals()
+            self.fill_builds()
             self.champ.blockSignals(True)
             self.champ.clear()
             for c in champs:
@@ -683,6 +741,7 @@ def make_window(data_dir=DATA_DIR, pull_on_open=False, client=None):
                 self.run(f"Fetching minute-by-minute data for {n} games (about {n * 1.2:.0f} seconds)",
                          lambda: timelines.fetch_timelines(missing, tl_dir, RiotClient(), log=lambda m: None),
                          lambda _: (setattr(self, "deaths_drawn", None),  # new timelines: Deaths is drawn again
+                                    setattr(self, "builds_drawn", None),  # and so is Build
                                     self.champ.currentData() == champ and self.show_cs(champ)))
                 return
             metric = self.view_pick.currentData()
@@ -1050,6 +1109,59 @@ def make_window(data_dir=DATA_DIR, pull_on_open=False, client=None):
             bars.attachAxis(y)
             chart.legend().setAlignment(Qt.AlignBottom)
             return chart
+
+        # ---- build tab -------------------------------------------------------
+        def fill_builds(self):
+            """The champion and role pick for the loaded player, most played first."""
+            self.build_pick.blockSignals(True)
+            self.build_pick.clear()
+            for champ, role, n in goals.pairs(self.rows):
+                self.build_pick.addItem(f"{champ} {role} ({n} game{'' if n == 1 else 's'})", (champ, role))
+            self.build_pick.blockSignals(False)
+            self.builds_drawn = None
+            self.show_builds()
+
+        def show_builds(self):
+            """Draw the Build tab for the current pick, only while the tab is open and only when the pick changed."""
+            pick = (self.player.currentData(), self.build_pick.currentData())
+            if self.tabs.currentWidget() is not self.build_page or pick == self.builds_drawn:
+                return
+            self.builds_drawn = pick
+            items = builds.load_items(data_dir)
+            body = (self.build_sample, self.build_table_head, self.build_table, self.build_lines)
+            self.build_fetch.setVisible(items is None)
+            if pick[1] is None or items is None:
+                self.build_view = None
+                self.build_head.setText("No games to show for this player." if pick[1] is None else
+                                        "Item names and which items count as completed come from Riot's Data Dragon. "
+                                        "They are fetched once and kept in data/ddragon/.")
+                for w in body:
+                    w.hide()
+                return
+            champ, role = pick[1]
+            v = builds.view(self.rows, self.base_for(champ, role), tl_dir, items, champ, role)
+            self.build_view = v  # what is drawn now
+            self.build_head.setText(builds.caption(self.you(), v))
+            for w in body:
+                w.setVisible(bool(v["mine_n"]))
+            if not v["mine_n"]:
+                return
+            if v["high_n"]:
+                self.set_sample(self.build_sample, v["mine_n"], v["high_n"])
+            else:
+                self.build_sample.hide()
+            rows = builds.table(v, items)
+            self.build_table.setRowCount(len(rows))
+            for i, row in enumerate(rows):
+                for c, text in enumerate(row):
+                    self.build_table.setItem(i, c, QTableWidgetItem(text))
+            self.build_lines.setText("\n".join(v["sentences"]))
+
+        def fetch_items(self):
+            def done(_):
+                self.builds_drawn = None
+                self.show_builds()
+            self.run("Fetching item names from Riot Data Dragon", lambda: builds.fetch_items(data_dir), done)
 
         def fetch_baseline(self):
             champ = self.champ.currentData()
