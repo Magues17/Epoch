@@ -13,6 +13,8 @@ A fifth tab, Goals, keeps up to 3 targets per champion and role (data/goals.json
 games on it hit each one, and suggests a starting target from the biggest current gap. A sixth tab, Build, shows for
 one champion and role the player's most common first three completed items, when he finished each, and his usual skill
 max order, against high rank (item names from Riot's Data Dragon, fetched once into data/ddragon/).
+Above the tabs, the after-game card (epoch/postgame.py): the newest game's result, its two stats furthest below high
+rank, the one furthest above, and one thing to try next game, from rules on the numbers.
 """
 import argparse
 import sys
@@ -26,7 +28,7 @@ from epoch.matches import game_lines, game_sample_line, game_title, match_list
 from epoch.players import file_log, list_players, load_player, pulled_line
 from epoch.riot_client import RiotClient, RiotError
 from epoch.summary import load_saved, summarize
-from epoch import builds, deaths, goals, timelines, trend
+from epoch import builds, deaths, goals, postgame, timelines, trend
 
 REPO = Path(__file__).resolve().parent.parent
 DATA_DIR = REPO / "data"
@@ -241,7 +243,20 @@ def make_window(data_dir=DATA_DIR, pull_on_open=False, client=None):
             self.deaths_drawn = None  # the pick the Deaths tab shows; drawn when the tab is open (timelines are slow to read)
             self.builds_drawn = None  # the same for the Build tab
             self.tabs.currentChanged.connect(lambda _: (self.show_deaths(), self.show_builds()))
-            self.setCentralWidget(self.tabs)
+            self.card = QLabel()  # the after-game card: the newest game, at the top above every tab
+            self.card.setObjectName("postgame_card")
+            self.card.setWordWrap(True)
+            self.card.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            self.card.setStyleSheet("QLabel#postgame_card { border: 1px solid #1f5fbf; border-radius: 6px; "
+                                    "padding: 8px 12px; margin: 8px 12px 2px 12px; }")
+            self.card.hide()
+            central = QWidget()
+            cv = QVBoxLayout(central)
+            cv.setContentsMargins(0, 0, 0, 0)
+            cv.setSpacing(0)
+            cv.addWidget(self.card)
+            cv.addWidget(self.tabs, 1)
+            self.setCentralWidget(central)
             self.game_base = {}  # (champion, role) -> high-rank rows, for games off the champion's main role
             self.opening = True  # the first draw starts no fetch of its own: the pull goes first and draws again
             self.refresh_players(select_typed=True)
@@ -648,6 +663,7 @@ def make_window(data_dir=DATA_DIR, pull_on_open=False, client=None):
                 self.fill_deaths()
                 self.fill_goals()
                 self.fill_builds()
+                self.show_card()
                 self.set_status("No player loaded yet. Type a Riot ID and press Load.", warn=True)
                 return
             self.player_changed()
@@ -667,9 +683,11 @@ def make_window(data_dir=DATA_DIR, pull_on_open=False, client=None):
                 self.fill_deaths()
                 self.fill_goals()
                 self.fill_builds()
+                self.show_card()
                 self.set_status(f"Nothing saved in {player_dir}. Load the player again.", error=True)
                 return
             self.account, self.rows, champs, self.targets, self.base = self.cache[player_dir]
+            self.show_card()
             self.fill_matches()
             self.fill_trend()
             self.fill_deaths()
@@ -686,6 +704,12 @@ def make_window(data_dir=DATA_DIR, pull_on_open=False, client=None):
                 self.set_status("No games to compare for this player (remakes are left out).", warn=True)
                 return
             self.show_champ()
+
+        def show_card(self):
+            """The after-game card for the newest game of the loaded player, as plain text; hidden when there is none."""
+            c = postgame.card(self.rows, self.base_for)
+            self.card.setText("\n".join(c["text"]) if c else "")
+            self.card.setVisible(bool(c))
 
         # ---- champion view ---------------------------------------------------
         def clear_view(self):

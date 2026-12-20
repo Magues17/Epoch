@@ -15,7 +15,7 @@ from epoch.matches import game_lines, game_sample_line, game_title, match_list
 from epoch.players import file_log, list_players, load_player, pulled_line
 from epoch.riot_client import RiotClient, RiotError
 from epoch.summary import load_saved, summarize
-from epoch import builds, deaths, goals, timelines, trend
+from epoch import builds, deaths, goals, postgame, timelines, trend
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--data-dir", type=Path, default=Path(__file__).resolve().parent.parent / "data")
@@ -45,6 +45,7 @@ def sample_caption(mine_n, high_n):
 
 
 st.title("Epoch: you vs high rank")
+card_slot = st.container()  # the after-game card, filled once the player is loaded, so it stays at the top
 with st.container(border=True):
     left, right = st.columns([3, 1], vertical_alignment="bottom")
     riot_id = left.text_input("Riot ID (NA)", value="KONNOR#1983", help="Anyone's Name#TAG on NA; no key needed from them")
@@ -75,6 +76,15 @@ try:
 except FileNotFoundError:
     st.error(f"Nothing saved in {player_dir}. Load the player again.")
     st.stop()
+
+def card_base(champ, role):
+    return base.get(champ, []) if targets.get(champ) == role else base_for(champ, role)
+
+
+after_game = postgame.card(rows, card_base)
+if after_game:
+    with card_slot.container(border=True):
+        st.text("\n".join(after_game["text"]))
 if not champs:
     st.warning("No games to compare for this player (remakes are left out).")
     st.stop()

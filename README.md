@@ -7,7 +7,7 @@ Epoch is a personal, private-use Python tool, and the product named on a Riot pe
 
 ## Status
 
-Skeleton: the Riot client and a `pull` command that lists recent match ids. The stat comparison is not built yet.
+Working, for the owner's own games after they are played. Epoch pulls his new games and their timelines, and compares his stats with NA Master+ games on the same champion and role: the stat table, Biggest gaps, minute-by-minute charts (CS, gold, XP, vision), and the Matches, Trend, Deaths, Goals and Build views, in a desktop window and a local web page. At the top of both, an after-game card sums up his newest game in a few plain lines: the result, the two stats furthest below high rank in that game, the one stat furthest above it, and one concrete thing to try next game. The card is built from fixed rules on the numbers (the target is halfway between that game and high rank, rounded toward high rank); there is no AI call. Nothing runs during a match.
 
 ## Use
 
