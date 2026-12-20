@@ -7,6 +7,7 @@ from pathlib import Path
 from .riot_client import RiotClient, RiotError, split_riot_id
 from .summary import format_summary, load_saved, summarize
 from .compare import main_role
+from .baseline import PER_CHAMP
 
 # Raw match JSON stays here only; data/ is gitignored and never committed.
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
@@ -59,6 +60,11 @@ def baseline(args):
         return 1
     rows, _ = summarize(matches, account["puuid"])
     targets = my_targets(rows)
+    if args.champion:
+        if args.champion not in targets:
+            print(f"epoch: no saved games on {args.champion}; champions: {', '.join(targets)}", file=sys.stderr)
+            return 1
+        targets = {args.champion: targets[args.champion]}
     print(f"targets: {targets}", flush=True)
     collect(targets, args.data_dir / "baseline", per_champ=args.per_champ, max_minutes=args.max_minutes,
             log=lambda m: print(m, flush=True))
@@ -81,7 +87,8 @@ def main(argv=None):
     pl.add_argument("--count", type=int, default=5)
     sub.add_parser("summary", help="per-game stats and averages per champion from saved matches")
     bl = sub.add_parser("baseline", help="save NA Master+ ranked games on your champions and roles under data/baseline/")
-    bl.add_argument("--per-champ", type=int, default=30)
+    bl.add_argument("--per-champ", type=int, default=PER_CHAMP, help="high-rank games wanted per champion and role")
+    bl.add_argument("--champion", help="only this champion (as Riot spells it, e.g. Malzahar); default: every champion you played")
     bl.add_argument("--max-minutes", type=float, default=15)
     bl.add_argument("--player", help="Name#TAG of a player loaded on the page (data/players/); default: your own pull")
     sub.add_parser("app", help="open the you-vs-high-rank page (Streamlit)")

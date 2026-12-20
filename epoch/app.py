@@ -8,7 +8,7 @@ import streamlit as st
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # streamlit run puts only epoch/ on the path
 
 from epoch.baseline import collect, load_baseline
-from epoch.compare import average, biggest_gaps, compare, gap_sentence, main_role
+from epoch.compare import average, biggest_gaps, compare, gap_sentence, low_confidence, main_role, sample_line
 from epoch.players import list_players, load_player
 from epoch.riot_client import RiotClient, RiotError
 from epoch.summary import load_saved, summarize
@@ -27,6 +27,12 @@ def load(player_dir):
     rows, avgs = summarize(matches, account["puuid"])  # remakes already left out
     targets = {c["champion"]: main_role(rows, c["champion"]) for c in avgs}
     return account, rows, [c["champion"] for c in avgs], targets, load_baseline(BASE_DIR, targets)
+
+
+def sample_caption(mine_n, high_n):
+    """The sample-size line under a comparison; orange with the flag when it is low confidence."""
+    line = sample_line(mine_n, high_n)
+    st.caption(f":orange[{line}]" if low_confidence(mine_n, high_n) else line)
 
 
 st.title("Epoch: you vs high rank")
@@ -92,6 +98,7 @@ st.dataframe(
     column_config={"You as % of high rank": st.column_config.ProgressColumn(
         help="100% = high-rank level; for deaths, fewer is better", format="%d%%", min_value=0, max_value=200)},
 )
+sample_caption(len(mine_rows), len(base_rows))
 
 st.subheader("Biggest gaps")
 gaps = biggest_gaps(lines)
@@ -99,8 +106,7 @@ if not gaps:
     st.write("You are at or above the high-rank average on every stat here.")
 for l in gaps:
     st.markdown(f"- {gap_sentence(l, champ)}")
-if len(base_rows) < 10:
-    st.caption(f"Only {len(base_rows)} high-rank games for {champ} {role}: read these numbers loosely.")
+sample_caption(len(mine_rows), len(base_rows))
 
 st.subheader("CS minute by minute")
 missing = [r["match_id"] for r in mine_rows + base_rows if not (TL_DIR / f"{r['match_id']}.json").exists()]
@@ -110,9 +116,10 @@ if missing:
             timelines.fetch_timelines(missing, TL_DIR, RiotClient(), log=lambda m: None)
     except RiotError as e:
         st.error(str(e))
-mine_curve = timelines.average_curve(timelines.curves_for(mine_rows, TL_DIR))
-high_curve = timelines.average_curve(timelines.curves_for(base_rows, TL_DIR))
+mine_curves, high_curves = timelines.curves_for(mine_rows, TL_DIR), timelines.curves_for(base_rows, TL_DIR)
+mine_curve, high_curve = timelines.average_curve(mine_curves), timelines.average_curve(high_curves)
 you = f"{account.get('gameName')}#{account.get('tagLine')}"
 st.line_chart({"Minute": list(range(len(mine_curve))), you: mine_curve, "High rank": high_curve},
               x="Minute", y=[you, "High rank"], color=["#e8731a", "#1f5fbf"], x_label="Minute", y_label="CS (average)")
 st.write(timelines.gap_sentence(mine_curve, high_curve))
+sample_caption(len(mine_curves), len(high_curves))  # games with minute-by-minute data

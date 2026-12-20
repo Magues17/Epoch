@@ -10,7 +10,7 @@ import threading
 from pathlib import Path
 
 from epoch.baseline import collect, load_baseline
-from epoch.compare import average, biggest_gaps, compare, gap_sentence, main_role
+from epoch.compare import average, biggest_gaps, compare, gap_sentence, low_confidence, main_role, sample_line
 from epoch.players import list_players, load_player
 from epoch.riot_client import RiotClient, RiotError
 from epoch.summary import load_saved, summarize
@@ -144,6 +144,9 @@ def make_window(data_dir=DATA_DIR):
             self.table.verticalHeader().setDefaultSectionSize(32)
             self.table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
             v.addWidget(self.table)
+            self.sample = QLabel()
+            self.sample.setWordWrap(True)
+            v.addWidget(self.sample)
 
             self.gaps_head = self._heading("Biggest gaps")
             v.addWidget(self.gaps_head)
@@ -151,9 +154,9 @@ def make_window(data_dir=DATA_DIR):
             self.gaps.setWordWrap(True)
             self.gaps.setTextFormat(Qt.RichText)
             v.addWidget(self.gaps)
-            self.loose = QLabel()
-            self.loose.setStyleSheet("color: gray;")
-            v.addWidget(self.loose)
+            self.gaps_sample = QLabel()
+            self.gaps_sample.setWordWrap(True)
+            v.addWidget(self.gaps_sample)
 
             self.cs_head = self._heading("CS minute by minute")
             v.addWidget(self.cs_head)
@@ -164,6 +167,9 @@ def make_window(data_dir=DATA_DIR):
             self.cs_line = QLabel()
             self.cs_line.setWordWrap(True)
             v.addWidget(self.cs_line)
+            self.cs_sample = QLabel()
+            self.cs_sample.setWordWrap(True)
+            v.addWidget(self.cs_sample)
             v.addStretch(1)
 
             scroll = QScrollArea()
@@ -172,6 +178,12 @@ def make_window(data_dir=DATA_DIR):
             scroll.setWidget(body)
             self.setCentralWidget(scroll)
             self.refresh_players(select_typed=True)
+
+        def set_sample(self, label, mine_n, high_n):
+            """The sample-size line under a comparison: gray, or amber with the flag when it is low confidence."""
+            label.setStyleSheet(f"color: {'#8a5a00' if low_confidence(mine_n, high_n) else 'gray'};")
+            label.setText(sample_line(mine_n, high_n))
+            label.show()
 
         def _heading(self, text):
             h = QLabel(text)
@@ -270,7 +282,8 @@ def make_window(data_dir=DATA_DIR):
             self.fetch_btn.hide()
             self.table.setRowCount(0)
             self.table.hide()
-            for w in (self.gaps_head, self.gaps, self.loose, self.cs_head, self.chart, self.cs_line):
+            for w in (self.sample, self.gaps_head, self.gaps, self.gaps_sample, self.cs_head, self.chart,
+                      self.cs_line, self.cs_sample):
                 w.hide()
 
         def show_champ(self):
@@ -306,16 +319,15 @@ def make_window(data_dir=DATA_DIR):
                 self.table.setItem(i, 3, bar)
             self.table.setFixedHeight(self.table.horizontalHeader().height() + 32 * len(lines) + 4)
             self.table.show()
+            self.set_sample(self.sample, len(self.mine_rows), len(self.base_rows))
 
             gaps = biggest_gaps(lines)
             text = ("You are at or above the high-rank average on every stat here." if not gaps else
                     "".join(f"<p style='margin:4px 0'>&bull; {gap_sentence(l, champ)}</p>" for l in gaps))
             self.gaps.setText(text)
-            self.loose.setText(f"Only {len(self.base_rows)} high-rank games for {champ} {role}: read these numbers loosely."
-                               if len(self.base_rows) < 10 else "")
+            self.set_sample(self.gaps_sample, len(self.mine_rows), len(self.base_rows))
             for w in (self.gaps_head, self.gaps, self.cs_head):
                 w.show()
-            self.loose.setVisible(len(self.base_rows) < 10)
             self.show_cs(champ)
 
         def show_cs(self, champ):
@@ -329,8 +341,9 @@ def make_window(data_dir=DATA_DIR):
                          lambda: timelines.fetch_timelines(missing, tl_dir, RiotClient(), log=lambda m: None),
                          lambda _: self.champ.currentData() == champ and self.show_cs(champ))
                 return
-            mine = timelines.average_curve(timelines.curves_for(self.mine_rows, tl_dir))
-            high = timelines.average_curve(timelines.curves_for(self.base_rows, tl_dir))
+            mine_curves = timelines.curves_for(self.mine_rows, tl_dir)
+            high_curves = timelines.curves_for(self.base_rows, tl_dir)
+            mine, high = timelines.average_curve(mine_curves), timelines.average_curve(high_curves)
             a = self.account
             chart = QChart()
             if self.palette().window().color().lightness() < 128:  # Windows dark mode: dark chart too
@@ -367,6 +380,7 @@ def make_window(data_dir=DATA_DIR):
             self.chart.show()
             self.cs_line.setText(timelines.gap_sentence(mine, high))
             self.cs_line.show()
+            self.set_sample(self.cs_sample, len(mine_curves), len(high_curves))  # games with minute-by-minute data
 
         def fetch_baseline(self):
             champ = self.champ.currentData()

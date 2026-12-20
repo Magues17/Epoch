@@ -13,6 +13,24 @@ STATS = [
     ("win_rate", "Win rate", True),
 ]
 
+MIN_GAMES = 10  # a comparison with fewer games than this on either side is flagged low confidence
+
+
+def low_confidence(mine_n, high_n, minimum=MIN_GAMES):
+    return mine_n < minimum or high_n < minimum
+
+
+def sample_line(mine_n, high_n, minimum=MIN_GAMES):
+    """'you: N games, high rank: M games', and the low-confidence flag when either side is under `minimum`."""
+    games = lambda n: f"{n} game{'' if n == 1 else 's'}"
+    line = f"you: {games(mine_n)}, high rank: {games(high_n)}"
+    if low_confidence(mine_n, high_n, minimum):
+        side = ("both sides" if max(mine_n, high_n) < minimum else
+                "your side" if mine_n < minimum else "the high-rank side")
+        line += f". Low confidence: fewer than {minimum} games on {side}."
+    return line
+
+
 SENTENCES = {
     "kda": "Your KDA is {m:.2f}; high-rank {c} players get {b:.2f}.",
     "deaths": "You die {m:.1f} times a game; high-rank {c} players die {b:.1f} times.",

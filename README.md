@@ -18,6 +18,10 @@ python -m epoch pull --riot-id KONNOR#1983 --count 5
 python -m unittest discover -s tests
 ```
 
+High-rank baseline: `python -m epoch baseline --player KONNOR#1983` saves NA Master+ ranked solo games on each of the player's champions and roles until there are 50 of each (`--per-champ N` for another count, `--champion Malzahar` for one champion, `--max-minutes` for the time limit, default 15). Every request goes through the client's rate limit spacing. What is fetched stays under `data/baseline/` (gitignored): `seen.txt` (match ids already looked at, never asked for twice), `rows.jsonl` (the stat rows of every player in every match looked at, so a champion added later starts from what is already there) and `matches/` (raw matches with a target champion). A Master+ player seen on a target champion is followed further back in their history, at most 10 games per player on one champion, so no single player makes up the baseline.
+
+Under every comparison (the stat table, Biggest gaps, the CS chart) the window and the page write the sample size, "you: N games, high rank: M games", and flag it "Low confidence" when either side is under 10 games. For the CS chart the count is the games that have minute-by-minute data.
+
 Under the stats the page draws average CS at each minute (0 to 30), you vs high rank on the same champion and role, from Match-V5 timelines saved under `data/timelines/` (gitignored; fetched once per match).
 
 Desktop app (Windows, PySide6, started the way ARC is): one time, `python -m venv .venv` and `.venv\Scripts\python -m pip install PySide6`, then `powershell -ExecutionPolicy Bypass -File scripts\make_shortcut.ps1` puts an "Epoch" shortcut on the desktop that runs `.venv\Scripts\pythonw.exe -m epoch.desktop`: a window with the same Riot ID box, Player and Champion picks, stat table, Biggest gaps and CS chart as the page, no console. From a terminal: `.venv\Scripts\python -m epoch.desktop`.
