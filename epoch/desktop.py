@@ -5,7 +5,8 @@ line, the stat table with a bar for "You as % of high rank", Biggest gaps, the M
 there is no baseline yet, and the minute-by-minute chart (CS, Gold, XP or Vision, picked above it). Slow Riot calls run off the window's thread.
 A second tab, Matches, lists the player's recent games; picking one shows that game next to the high-rank baseline
 for its champion and role. A third tab, Trend, draws the rolling average of the player's saved games per stat
-with the high-rank average as a flat line, for all games or one champion and role.
+with the high-rank average as a flat line, for all games or one champion and role. A fourth tab, Deaths, plots
+where on a plain outline of Summoner's Rift the player died, and his deaths a game by minute bucket against high rank.
 """
 import argparse
 import sys
@@ -19,7 +20,7 @@ from epoch.matches import game_lines, game_sample_line, game_title, match_list
 from epoch.players import list_players, load_player
 from epoch.riot_client import RiotClient, RiotError
 from epoch.summary import load_saved, summarize
-from epoch import timelines, trend
+from epoch import deaths, timelines, trend
 
 REPO = Path(__file__).resolve().parent.parent
 DATA_DIR = REPO / "data"
@@ -46,9 +47,9 @@ def table_rows(lines):
 
 def make_window(data_dir=DATA_DIR):
     """The Epoch window (not yet shown). Needs a QApplication."""
-    from PySide6.QtCharts import QChart, QChartView, QLineSeries, QValueAxis
-    from PySide6.QtCore import QObject, QRectF, Qt, Signal
-    from PySide6.QtGui import QColor, QIcon, QPainter
+    from PySide6.QtCharts import QBarCategoryAxis, QBarSeries, QBarSet, QChart, QChartView, QLineSeries, QValueAxis
+    from PySide6.QtCore import QObject, QPointF, QRectF, Qt, Signal
+    from PySide6.QtGui import QColor, QIcon, QPainter, QPen
     from PySide6.QtWidgets import (QApplication, QComboBox, QFrame, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
                                    QLineEdit, QMainWindow, QPushButton, QScrollArea, QStyledItemDelegate,
                                    QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
@@ -80,6 +81,44 @@ def make_window(data_dir=DATA_DIR):
             painter.setPen(QColor("#111"))
             painter.drawText(option.rect.adjusted(10, 0, -10, 0), Qt.AlignVCenter | Qt.AlignRight, f"{pct}%")
             painter.restore()
+
+    class DeathMap(QWidget):
+        """A plain drawn outline of Summoner's Rift (border, bases, lanes, river; no Riot art) with one dot per death,
+        colored by its minute bucket."""
+        def __init__(self):
+            super().__init__()
+            self.points = []
+            self.setMinimumSize(440, 440)
+
+        def set_points(self, points):
+            self.points = points
+            self.update()
+
+        def place(self, x, y, side, left, top):
+            return QPointF(left + x / deaths.MAP_MAX * side, top + side - y / deaths.MAP_MAX * side)  # y up on the map
+
+        def paintEvent(self, _):
+            p = QPainter(self)
+            p.setRenderHint(QPainter.Antialiasing)
+            side = min(self.width(), self.height()) - 20
+            left, top = (self.width() - side) / 2, (self.height() - side) / 2
+            dark = self.palette().window().color().lightness() < 128
+            p.fillRect(QRectF(left, top, side, side), QColor("#1f2a24" if dark else "#eef3ec"))
+            pens = {"border": ("#888888", 2, Qt.SolidLine), "base": ("#888888", 2, Qt.SolidLine),
+                    "lane": ("#b5a27a", 6, Qt.SolidLine), "river": ("#5b8fc7", 2, Qt.DashLine)}
+            for kind, line in deaths.outline():
+                color, width, style = pens[kind]
+                pen = QPen(QColor(color), width, style)
+                pen.setCapStyle(Qt.RoundCap)
+                p.setPen(pen)
+                pts = [self.place(x, y, side, left, top) for x, y in line]
+                for a, b in zip(pts, pts[1:]):
+                    p.drawLine(a, b)
+            p.setPen(QPen(QColor("#222222"), 1))
+            for d in self.points:
+                p.setBrush(QColor(deaths.COLORS[d["bucket"]]))
+                p.drawEllipse(self.place(d["x"], d["y"], side, left, top), 5, 5)
+            p.end()
 
     class Window(QMainWindow):
         def __init__(self):
@@ -183,6 +222,9 @@ def make_window(data_dir=DATA_DIR):
             self.tabs.addTab(scroll, "You vs high rank")
             self.tabs.addTab(self._matches_tab(), "Matches")
             self.tabs.addTab(self._trend_tab(), "Trend")
+            self.tabs.addTab(self._deaths_tab(), "Deaths")
+            self.deaths_drawn = None  # the pick the Deaths tab shows; drawn when the tab is open (timelines are slow to read)
+            self.tabs.currentChanged.connect(lambda _: self.show_deaths())
             self.setCentralWidget(self.tabs)
             self.game_base = {}  # (champion, role) -> high-rank rows, for games off the champion's main role
             self.refresh_players(select_typed=True)
@@ -313,6 +355,60 @@ def make_window(data_dir=DATA_DIR):
             scroll.setWidget(body)
             return scroll
 
+        def _deaths_tab(self):
+            """The Deaths tab: Champion and Role picks, the map with a dot per death, then deaths a game by minute
+            bucket, you vs high rank, with a sentence under it."""
+            body = QWidget()
+            v = QVBoxLayout(body)
+            v.setContentsMargins(18, 14, 18, 14)
+            picks = QHBoxLayout()
+            self.deaths_champ, self.deaths_role = QComboBox(), QComboBox()
+            for text, combo in (("Champion", self.deaths_champ), ("Role", self.deaths_role)):
+                picks.addWidget(QLabel(text))
+                combo.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+                combo.currentIndexChanged.connect(lambda _: self.show_deaths())
+                picks.addWidget(combo)
+                picks.addSpacing(14)
+            picks.addStretch(1)
+            v.addLayout(picks)
+            self.deaths_head = QLabel()
+            self.deaths_head.setWordWrap(True)
+            self.deaths_head.setStyleSheet("color: gray;")
+            v.addWidget(self.deaths_head)
+            self.deaths_sample = QLabel()
+            self.deaths_sample.setWordWrap(True)
+            v.addWidget(self.deaths_sample)
+            self.deaths_note = QLabel()
+            self.deaths_note.setWordWrap(True)
+            self.deaths_note.setStyleSheet("color: #8a5a00;")
+            v.addWidget(self.deaths_note)
+            self.deaths_map_head = self._heading("Where you died")
+            v.addWidget(self.deaths_map_head)
+            self.deaths_map = DeathMap()
+            v.addWidget(self.deaths_map)
+            self.deaths_legend = QLabel("Minutes: " + "&nbsp;&nbsp;".join(
+                f"<span style='color:{c}'>&#9679;</span> {label}" for c, label in zip(deaths.COLORS, deaths.LABELS)))
+            v.addWidget(self.deaths_legend)
+            self.deaths_bar_head = self._heading("Deaths by minute")
+            v.addWidget(self.deaths_bar_head)
+            self.deaths_chart = QChartView()
+            self.deaths_chart.setRenderHint(QPainter.Antialiasing)
+            self.deaths_chart.setMinimumHeight(260)
+            v.addWidget(self.deaths_chart)
+            self.deaths_counts = QLabel()
+            self.deaths_counts.setWordWrap(True)
+            v.addWidget(self.deaths_counts)
+            self.deaths_line = QLabel()
+            self.deaths_line.setWordWrap(True)
+            v.addWidget(self.deaths_line)
+            v.addStretch(1)
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.NoFrame)
+            scroll.setWidget(body)
+            self.deaths_page = scroll
+            return scroll
+
         def set_sample(self, label, mine_n, high_n):
             """The sample-size line under a comparison: gray, or amber with the flag when it is low confidence."""
             label.setStyleSheet(f"color: {'#8a5a00' if low_confidence(mine_n, high_n) else 'gray'};")
@@ -386,6 +482,7 @@ def make_window(data_dir=DATA_DIR):
                 self.rows = []
                 self.fill_matches()
                 self.fill_trend()
+                self.fill_deaths()
                 self.set_status("No player loaded yet. Type a Riot ID and press Load.", warn=True)
                 return
             self.player_changed()
@@ -402,11 +499,13 @@ def make_window(data_dir=DATA_DIR):
                 self.rows = []
                 self.fill_matches()
                 self.fill_trend()
+                self.fill_deaths()
                 self.set_status(f"Nothing saved in {player_dir}. Load the player again.", error=True)
                 return
             self.account, self.rows, champs, self.targets, self.base = self.cache[player_dir]
             self.fill_matches()
             self.fill_trend()
+            self.fill_deaths()
             self.champ.blockSignals(True)
             self.champ.clear()
             for c in champs:
@@ -472,7 +571,8 @@ def make_window(data_dir=DATA_DIR):
                 n = len(missing)
                 self.run(f"Fetching minute-by-minute data for {n} games (about {n * 1.2:.0f} seconds)",
                          lambda: timelines.fetch_timelines(missing, tl_dir, RiotClient(), log=lambda m: None),
-                         lambda _: self.champ.currentData() == champ and self.show_cs(champ))
+                         lambda _: (setattr(self, "deaths_drawn", None),  # new timelines: Deaths is drawn again
+                                    self.champ.currentData() == champ and self.show_cs(champ)))
                 return
             metric = self.view_pick.currentData()
             info = timelines.METRICS[metric]
@@ -659,6 +759,84 @@ def make_window(data_dir=DATA_DIR):
             for s in chart.series():
                 s.attachAxis(x)
                 s.attachAxis(y)
+            chart.legend().setAlignment(Qt.AlignBottom)
+            return chart
+
+        # ---- deaths tab ------------------------------------------------------
+        def fill_deaths(self):
+            """The Champion and Role picks for the loaded player (all first, then most played first)."""
+            champs, roles = trend.options(self.rows)
+            for combo, everything, found in ((self.deaths_champ, "All champions", champs),
+                                             (self.deaths_role, "All roles", roles)):
+                combo.blockSignals(True)
+                combo.clear()
+                combo.addItem(everything, None)
+                for name, n in found:
+                    combo.addItem(f"{name} ({n} game{'' if n == 1 else 's'})", name)
+                combo.blockSignals(False)
+            self.deaths_drawn = None
+            self.show_deaths()
+
+        def show_deaths(self):
+            """Draw the Deaths tab for the current pick, only while the tab is open and only when the pick changed."""
+            pick = (self.player.currentData(), self.deaths_champ.currentData(), self.deaths_role.currentData())
+            if self.tabs.currentWidget() is not self.deaths_page or pick == self.deaths_drawn:
+                return
+            self.deaths_drawn = pick
+            v = deaths.view(self.rows, self.base_for, tl_dir, pick[1], pick[2])
+            self.deaths_view = v  # what is drawn now
+            a = getattr(self, "account", None) or {}
+            you = f"{a.get('gameName')}#{a.get('tagLine')}" if self.rows else "This player"
+            self.deaths_head.setText(deaths.caption(you, v))
+            if v["high_avg"]:
+                self.set_sample(self.deaths_sample, v["mine_n"], v["high_n"])
+            else:
+                self.deaths_sample.hide()
+            self.deaths_note.setText(deaths.missing_note(v))
+            self.deaths_note.setVisible(bool(v["missing"]))
+            shown = bool(v["mine_n"])
+            for w in (self.deaths_map_head, self.deaths_map, self.deaths_legend, self.deaths_bar_head,
+                      self.deaths_chart, self.deaths_counts, self.deaths_line):
+                w.setVisible(shown)
+            if not shown:
+                return
+            self.deaths_map.set_points(v["points"])
+            self.deaths_chart.setChart(self._deaths_chart(you, v))
+            self.deaths_counts.setText("Your deaths in all: " + ", ".join(
+                f"{label} min {n}" for label, n, _, _ in deaths.table(v)) + ".")
+            self.deaths_line.setText(v["sentence"])
+
+        def _deaths_chart(self, you, v):
+            """Deaths a game in each minute bucket: the player's bars next to high rank's."""
+            chart = QChart()
+            if self.palette().window().color().lightness() < 128:
+                chart.setTheme(QChart.ChartThemeDark)
+            bars = QBarSeries()
+            sets = [(f"{you}, deaths a game", v["mine_avg"], "#e8731a")]
+            if v["high_avg"]:
+                sets.append(("High rank, deaths a game", v["high_avg"], "#1f5fbf"))
+            for name, values, color in sets:
+                s = QBarSet(name)
+                s.setColor(QColor(color))
+                for value in values:
+                    s.append(value)
+                bars.append(s)
+            bars.setLabelsVisible(True)
+            bars.setLabelsFormat("@value")
+            bars.setLabelsPrecision(2)
+            chart.addSeries(bars)
+            x, y = QBarCategoryAxis(), QValueAxis()
+            x.append(deaths.LABELS)
+            x.setTitleText("Minutes")
+            top = max(max(values) for _, values, _ in sets)
+            y.setRange(0, max(top * 1.2, 0.5))
+            y.setLabelFormat("%.1f")
+            y.applyNiceNumbers()
+            y.setTitleText("Deaths a game")
+            chart.addAxis(x, Qt.AlignBottom)
+            chart.addAxis(y, Qt.AlignLeft)
+            bars.attachAxis(x)
+            bars.attachAxis(y)
             chart.legend().setAlignment(Qt.AlignBottom)
             return chart
 

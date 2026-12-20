@@ -3,6 +3,7 @@ import argparse
 import sys
 from pathlib import Path
 
+import altair as alt
 import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # streamlit run puts only epoch/ on the path
@@ -14,7 +15,7 @@ from epoch.matches import game_lines, game_sample_line, game_title, match_list
 from epoch.players import list_players, load_player
 from epoch.riot_client import RiotClient, RiotError
 from epoch.summary import load_saved, summarize
-from epoch import timelines, trend
+from epoch import deaths, timelines, trend
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--data-dir", type=Path, default=Path(__file__).resolve().parent.parent / "data")
@@ -147,6 +148,63 @@ def trend_section():
         st.write(t["sentences"][key])
 
 
+def deaths_section():
+    """Deaths: where on a plain outline of Summoner's Rift the player died, and his deaths a game by minute bucket
+    against high rank on the same champion and role. From saved timelines only."""
+    st.subheader("Deaths")
+    d_champs, d_roles = (dict(found) for found in trend.options(rows))
+    games_of = lambda everything, found: lambda v: everything if v is None else f"{v} ({found[v]} game{'' if found[v] == 1 else 's'})"
+    left, right = st.columns(2)
+    d_champ = left.selectbox("Champion", [None] + list(d_champs), key="deaths_champ",
+                             format_func=games_of("All champions", d_champs))
+    d_role = right.selectbox("Role", [None] + list(d_roles), key="deaths_role", format_func=games_of("All roles", d_roles))
+    pair_base = lambda c, r: base.get(c, []) if targets.get(c) == r else base_for(c, r)
+    v = deaths.view(rows, pair_base, TL_DIR, d_champ, d_role)
+    you = f"{account.get('gameName')}#{account.get('tagLine')}"
+    st.caption(deaths.caption(you, v))
+    if v["high_avg"]:
+        sample_caption(v["mine_n"], v["high_n"])
+    if v["missing"]:
+        st.caption(f":orange[{deaths.missing_note(v)}]")
+    if not v["mine_n"]:
+        return
+    st.markdown("**Where you died**")
+    scale = alt.Scale(domain=[0, deaths.MAP_MAX])
+    axis = dict(scale=scale, axis=None)
+    shapes = [{"shape": n, "kind": kind, "order": k, "x": x, "y": y}
+              for n, (kind, line) in enumerate(deaths.outline()) for k, (x, y) in enumerate(line)]
+    outline = alt.Chart(alt.Data(values=shapes)).mark_line().encode(
+        x=alt.X("x:Q", **axis), y=alt.Y("y:Q", **axis), detail="shape:N", order="order:Q",
+        color=alt.Color("kind:N", scale=alt.Scale(domain=["border", "base", "lane", "river"],
+                                                  range=["#888888", "#888888", "#b5a27a", "#5b8fc7"]), legend=None),
+        strokeWidth=alt.condition("datum.kind == 'lane'", alt.value(6), alt.value(2)))
+    dots = alt.Chart(alt.Data(values=[{**p, "minutes": deaths.LABELS[p["bucket"]], "minute": round(p["minute"], 1)}
+                                      for p in v["points"]])).mark_circle(size=90, opacity=0.9, stroke="#222222",
+                                                                          strokeWidth=1).encode(
+        x=alt.X("x:Q", **axis), y=alt.Y("y:Q", **axis),
+        color=alt.Color("minutes:N", title="Minutes", scale=alt.Scale(domain=deaths.LABELS, range=deaths.COLORS),
+                        legend=alt.Legend(orient="bottom", direction="horizontal")),
+        tooltip=[alt.Tooltip("minute:Q", title="Minute"), alt.Tooltip("match_id:N", title="Match")])
+    st.altair_chart((outline + dots).resolve_scale(color="independent").properties(width=460, height=460),
+                    width="content", height=555)  # 460 for the map, the rest for the legend under it
+    st.markdown("**Deaths by minute**")
+    bars = [{"Minutes": label, "Who": f"{you}, deaths a game", "Deaths a game": mine}
+            for label, _, mine, _ in deaths.table(v)]
+    if v["high_avg"]:
+        bars += [{"Minutes": label, "Who": "High rank, deaths a game", "Deaths a game": high}
+                 for label, _, _, high in deaths.table(v)]
+    who = [f"{you}, deaths a game"] + (["High rank, deaths a game"] if v["high_avg"] else [])
+    st.altair_chart(alt.Chart(alt.Data(values=bars)).mark_bar().encode(
+        x=alt.X("Minutes:N", sort=deaths.LABELS, axis=alt.Axis(labelAngle=0)), xOffset=alt.XOffset("Who:N", sort=who),
+        y=alt.Y("Deaths a game:Q"), color=alt.Color("Who:N", title=None, sort=who,
+                                                    scale=alt.Scale(domain=who, range=["#e8731a", "#1f5fbf"][:len(who)]),
+                                                    legend=alt.Legend(orient="bottom", labelLimit=0)),
+        tooltip=["Minutes:N", "Who:N", alt.Tooltip("Deaths a game:Q", format=".2f")]).properties(height=280),
+        width="stretch")
+    st.write("Your deaths in all: " + ", ".join(f"{label} min {n}" for label, n, _, _ in deaths.table(v)) + ".")
+    st.write(v["sentence"])
+
+
 games = {c: sum(r["champion"] == c for r in rows) for c in champs}
 champ = st.selectbox("Champion", champs, index=0, format_func=lambda c: f"{c} ({games[c]} games)")
 role = targets[champ]
@@ -168,6 +226,7 @@ if not high:
             st.error(str(e))
     matches_section()
     trend_section()
+    deaths_section()
     st.stop()
 
 lines = compare(mine, high, role)  # the stat set of this role: support, or laner and jungle
@@ -206,3 +265,4 @@ sample_caption(len(mine_curves), len(high_curves))  # games with minute-by-minut
 
 matches_section()
 trend_section()
+deaths_section()

@@ -211,7 +211,7 @@ class WindowTrendTest(unittest.TestCase):
 
     def test_trend_tab_has_the_picks_and_a_chart_per_stat(self):
         w = self.window()
-        self.assertEqual([w.tabs.tabText(i) for i in range(w.tabs.count())], ["You vs high rank", "Matches", "Trend"])
+        self.assertEqual([w.tabs.tabText(i) for i in range(w.tabs.count())], ["You vs high rank", "Matches", "Trend", "Deaths"])
         self.assertEqual([w.trend_champ.itemText(i) for i in range(w.trend_champ.count())],
                          ["All champions", "Malzahar (7 games)", "Zyra (2 games)"])
         self.assertEqual([w.trend_role.itemText(i) for i in range(w.trend_role.count())],
@@ -283,13 +283,13 @@ class PageTrendTest(unittest.TestCase):
 
     def test_trend_section_with_all_games(self):
         at = self.run_page()
-        self.assertEqual([h.value for h in at.subheader][-1], "Trend")
+        self.assertEqual([h.value for h in at.subheader][-2:], ["Trend", "Deaths"])
         self.assertEqual(at.selectbox(key="trend_champ").options, ["All champions", "Malzahar (7 games)", "Zyra (2 games)"])
         self.assertEqual(at.selectbox(key="trend_role").options, ["All roles", "MIDDLE (7 games)", "UTILITY (2 games)"])
         caps = [c.value for c in at.caption]
         self.assertTrue(any(c.startswith("Me#NA1: 9 saved games on all champions, all roles, oldest to newest.") for c in caps))
         self.assertIn(":orange[No high-rank games saved yet for Zyra UTILITY: the high-rank line leaves them out.]", caps)
-        self.assertEqual(len(self.charts(at)), 1 + 5)  # the minute-by-minute chart and one per trend stat
+        self.assertEqual(len(self.charts(at)), 1 + 5 + 2)  # the minute-by-minute chart, one per trend stat, the deaths map and bars
         marks = [m.value for m in at.markdown]
         for label in ("CS per minute", "Deaths per game", "KDA", "Vision score per minute", "Gold per minute"):
             self.assertIn(f"**{label}**", marks)
